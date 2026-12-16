@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { busRoutes, businessProfiles } from "@/drizzle/schema";
+import { busRoutes, businessProfiles, schedules, vehicles } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { publicScheduleImageUrl, publicVehiclePhotoUrl } from "@/lib/poster";
 
 /**
  * GET /api/catalog/routes — public bus route search.
@@ -44,7 +45,46 @@ export async function GET(req: NextRequest) {
       .where(and(...conditions))
       .orderBy(asc(busRoutes.fromPrice));
 
-    return NextResponse.json({ routes: rows });
+    // Attach the uploaded photo (business owner's trip photo, else the assigned bus photo)
+    // from the earliest upcoming departure of each route, so cards never fall back to a static image.
+    const routeIds = rows.map((r) => r.id);
+    const imageByRoute = new Map<number, string | null>();
+    if (routeIds.length) {
+      const scheduleRows = await db
+        .select({
+          routeId: schedules.routeId,
+          id: schedules.id,
+          image: schedules.image,
+          updatedAt: schedules.updatedAt,
+          busImage: vehicles.photoUrl,
+          busId: vehicles.id,
+          busUpdatedAt: vehicles.updatedAt,
+          departureAt: schedules.departureAt,
+        })
+        .from(schedules)
+        .leftJoin(vehicles, eq(schedules.vehicleId, vehicles.id))
+        .where(
+          and(
+            inArray(schedules.routeId, routeIds),
+            inArray(schedules.status, ["scheduled", "published"]),
+            gt(schedules.departureAt, new Date()),
+          ),
+        )
+        .orderBy(asc(schedules.departureAt));
+      for (const s of scheduleRows) {
+        if (imageByRoute.has(s.routeId)) continue;
+        const url = s.image
+          ? publicScheduleImageUrl(s.id, s.image, s.updatedAt)
+          : s.busId
+            ? publicVehiclePhotoUrl(s.busId, s.busImage, s.busUpdatedAt)
+            : null;
+        imageByRoute.set(s.routeId, url);
+      }
+    }
+
+    const enriched = rows.map((r) => ({ ...r, image: imageByRoute.get(r.id) ?? null }));
+
+    return NextResponse.json({ routes: enriched });
   } catch (err) {
     console.error("Catalog routes error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
