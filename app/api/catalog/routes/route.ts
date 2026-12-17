@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, gt, ilike, inArray, or } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { busRoutes, businessProfiles, schedules, vehicles } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
@@ -67,7 +67,6 @@ export async function GET(req: NextRequest) {
           and(
             inArray(schedules.routeId, routeIds),
             inArray(schedules.status, ["scheduled", "published"]),
-            gt(schedules.departureAt, new Date()),
           ),
         )
         .orderBy(asc(schedules.departureAt));
@@ -78,7 +77,7 @@ export async function GET(req: NextRequest) {
           : s.busId
             ? publicVehiclePhotoUrl(s.busId, s.busImage, s.busUpdatedAt)
             : null;
-        imageByRoute.set(s.routeId, url);
+        if (url) imageByRoute.set(s.routeId, url);
       }
     }
 
