@@ -44,8 +44,33 @@ FROM_EMAIL=Lum Team <sender@example.com>
 For SMTP providers that require implicit TLS, use port `465` or set `SMTP_SECURE=true`. The database schema can be applied with:
 
 ```bash
-npx drizzle-kit push
+npm run db:push
 ```
+
+### Create the tables automatically on Vercel
+
+The database tables are created on every deployment, after you add `DATABASE_URL`
+to the Vercel project.
+
+1. In Vercel, open the project, then **Settings > Environment Variables**.
+2. Add `DATABASE_URL` with the full Postgres URL, for **Production** (and **Preview**
+   if you deploy previews).
+3. Redeploy. The build now runs `npm run db:push` before `next build`
+   (see `vercel.json` and `scripts/db-push.mjs`).
+
+`npm run db:push` runs `drizzle-kit push --force`, which makes the database match
+`drizzle/schema.ts`. It only applies the difference, so it is safe to run again.
+Then it checks that the main tables exist and fails the build if they do not, so a
+wrong URL is visible in the build log instead of as a `500` at sign-in.
+
+- Keep **Build Command** unset in Vercel, or set it to `npm run db:push && next build`.
+  If you type another command there, the schema step is skipped.
+- The step is skipped when `DATABASE_URL` is not set, so the deploy still works.
+- Set `SKIP_DB_PUSH=1` in an environment if you do not want that environment to
+  touch the database (for example Preview).
+- `drizzle-kit` is a dev dependency. Keep the default install command so Vercel
+  installs it.
+- Check the result at `https://api.lumticket.com/api/health`.
 
 ## Frontend quick start
 

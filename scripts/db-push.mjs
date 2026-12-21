@@ -1,0 +1,65 @@
+/**
+ * Creates or updates the database tables from drizzle/schema.ts.
+ *
+ * It runs automatically on Vercel, before `next build` (see "vercel-build" in
+ * package.json). It is safe to run again: drizzle-kit only applies the
+ * difference between the schema file and the database.
+ *
+ *   DATABASE_URL not set   -> the step is skipped, so a deploy still works.
+ *   SKIP_DB_PUSH=1         -> the step is skipped on purpose.
+ *   Tables still missing   -> the step fails the build and says what is wrong.
+ */
+import { spawnSync } from "node:child_process";
+import postgres from "postgres";
+
+// Tables that sign-in and business registration cannot work without.
+const REQUIRED_TABLES = ["users", "business_profiles", "events", "payments", "ticket_types", "business_types"];
+
+const url = process.env.DATABASE_URL;
+
+if (!url) {
+  console.log("[db] DATABASE_URL is not set. Skipping schema push.");
+  process.exit(0);
+}
+
+if (process.env.SKIP_DB_PUSH === "1") {
+  console.log("[db] SKIP_DB_PUSH=1. Skipping schema push.");
+  process.exit(0);
+}
+
+console.log("[db] Pushing drizzle/schema.ts to the database...");
+
+const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+const push = spawnSync(npx, ["drizzle-kit", "push", "--force", "--verbose"], {
+  stdio: "inherit",
+  env: process.env,
+});
+
+if (push.error) {
+  console.error(`[db] Could not start drizzle-kit: ${push.error.message}`);
+  process.exit(1);
+}
+
+// drizzle-kit can exit 0 without applying anything (for example when it needs a
+// terminal to ask a question), so check the result instead of trusting the code.
+const sql = postgres(url, { max: 1 });
+let missing = [];
+try {
+  for (const table of REQUIRED_TABLES) {
+    const rows = await sql`SELECT to_regclass(${`public.${table}`})::text AS present`;
+    if (!rows[0]?.present) missing.push(table);
+  }
+} catch (err) {
+  console.error(`[db] Cannot read the database: ${err.message}`);
+  process.exit(1);
+} finally {
+  await sql.end({ timeout: 5 });
+}
+
+if (missing.length > 0) {
+  console.error(`[db] These tables are still missing: ${missing.join(", ")}`);
+  console.error("[db] Check DATABASE_URL, then run: npm run db:push");
+  process.exit(1);
+}
+
+console.log("[db] Schema is up to date.");

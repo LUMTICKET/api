@@ -32,18 +32,22 @@ export function proxy(req: NextRequest) {
       "Content-Type, Authorization, X-Requested-With"
     );
     res.headers.set("Access-Control-Max-Age", "86400");
+    res.headers.set("Vary", "Origin");
     return res;
   }
 
-  // Actual request
+  // Actual request. The header must be on every answer: a preflight that passes
+  // and a real request that then fails looks like "Failed to fetch" in the app.
+  // Sessions use bearer tokens, not cookies, so "*" is safe for other origins.
   const res = NextResponse.next();
+  res.headers.set("Access-Control-Allow-Origin", isAllowed ? origin : "*");
+  res.headers.set("Vary", "Origin");
+  res.headers.set(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-Requested-With"
+  );
   if (isAllowed) {
-    res.headers.set("Access-Control-Allow-Origin", origin);
     res.headers.set("Access-Control-Allow-Credentials", "true");
-    res.headers.set(
-      "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, X-Requested-With"
-    );
   }
   return res;
 }
