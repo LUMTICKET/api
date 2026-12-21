@@ -9,9 +9,9 @@ import {
   MIN_PASSWORD_LENGTH,
   normalizeEmail,
   normalizePhone,
-  startSessionForUser,
 } from "@/lib/auth";
 import { getCurrentUser } from "@/lib/auth-kyb";
+import { createTwoFactorChallenge } from "@/lib/two-factor";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
 import { allocateBusinessId, buildAuthUser } from "@/lib/identity";
 import {
@@ -120,13 +120,25 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    const session = await startSessionForUser(user, req);
-    const authUser = await buildAuthUser(user);
+    // The account is made, but no session yet: the client must confirm the
+    // 6-digit code emailed to this address, like a password login does.
+    const challenge = await createTwoFactorChallenge(user);
+    if (challenge.delivery === "failed" && process.env.NODE_ENV === "production") {
+      // Fail closed: without the emailed code the new account cannot sign in.
+      return NextResponse.json(
+        {
+          error:
+            "Your account was created, but we could not send the verification email. Try to sign in again later.",
+        },
+        { status: 502 }
+      );
+    }
 
     return NextResponse.json({
-      ...session,
-      user: authUser,
-      nextStep: authUser.isInBusiness ? "dashboard" : "register-business",
+      requires2FA: true,
+      userId: user.id,
+      isNewAccount: true,
+      ...challenge,
     });
   } catch (err) {
     console.error("Signup error:", err);
