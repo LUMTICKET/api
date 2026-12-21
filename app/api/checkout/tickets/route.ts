@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { events, payments, ticketTypes } from "@/drizzle/schema";
 import { resolveBuyer } from "@/lib/buyer";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
-import { resolveMerchantAccount } from "@/lib/merchant";
+import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
 import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail, startPaychanguPayment } from "@/lib/paychangu";
 import type { PurchaseIntent } from "@/lib/purchase";
 import { ticketSaleBlock } from "@/lib/event-tickets";
@@ -94,9 +94,13 @@ export async function POST(req: NextRequest) {
     const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`; // 18 chars
     const narrative = `${quantity} x ${row.ticket.name} - ${row.event.title}`.slice(0, 100);
 
-    // The business's own merchant account receives the money when it is connected. Otherwise the
-    // platform collects and pays the business out (lib/payouts.ts) net of commission.
+    // The seller's own merchant account must receive the money. If the seller has not set their
+    // PayChangu secret key in Settings, the sale cannot go through at all: we never collect into the
+    // platform account for ticket sales.
     const merchant = await resolveMerchantAccount(row.event.businessProfileId);
+    if (merchant.mode !== "business" || !merchant.secretKey) {
+      return NextResponse.json({ error: SELLER_PAYMENT_NOT_SET }, { status: 400 });
+    }
     const collection = merchant.mode;
 
     const [payment] = await db

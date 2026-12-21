@@ -112,6 +112,19 @@ export async function resolveMerchantAccount(businessProfileId: number): Promise
   return { mode: "platform", secretKey: platformMerchantKey() };
 }
 
+/**
+ * Shown to a ticket buyer when the seller has not connected their PayChangu account.
+ * Ticket money must go straight into the seller's own account, so there is no other way to pay.
+ */
+export const SELLER_PAYMENT_NOT_SET =
+  "Unable to make payment to ticket buyers. This seller cannot accept payments right now. Please try again later.";
+
+/** True only when the seller's own PayChangu account is connected and usable for ticket sales. */
+export async function sellerCanCollectPayment(businessProfileId: number): Promise<boolean> {
+  const account = await resolveMerchantAccount(businessProfileId);
+  return account.mode === "business" && Boolean(account.secretKey);
+}
+
 /** The key a payment must be checked with, based on how it was collected. */
 export async function secretKeyForPayment(businessProfileId: number, collection: unknown): Promise<string | null> {
   if (collection === "business") {

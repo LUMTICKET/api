@@ -5,7 +5,6 @@ import { businessProfiles, events, payments, ticketTypes } from "@/drizzle/schem
 import { getCurrentUser } from "@/lib/auth-kyb";
 import { createAuditLog } from "@/lib/audit";
 import { eventTierFor, publishingFeeMwk } from "@/lib/fees";
-import { hasPayoutAccount } from "@/lib/payouts";
 import { resolveMerchantAccount } from "@/lib/merchant";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { readAnyIntent } from "@/lib/purchase";
@@ -57,14 +56,14 @@ export async function POST(req: NextRequest) {
       .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.id)))
       .limit(1);
     if (!profile) return NextResponse.json({ error: "Business profile not found or not owned by user" }, { status: 404 });
-    // Ticket money goes to the organiser's own merchant account when it is connected (Settings).
-    // Otherwise it is collected by the platform and paid out, so we need a payout account.
+    // Ticket money goes straight into the seller's own PayChangu merchant account, so the secret key
+    // must be saved in Settings before anything is published. Without it buyers cannot pay.
     const merchant = await resolveMerchantAccount(profile.id);
-    if ((body.category ?? "event") !== "bus" && merchant.mode !== "business" && !hasPayoutAccount(profile)) {
+    if (merchant.mode !== "business" || !merchant.secretKey) {
       return NextResponse.json(
         {
           error:
-            "Connect your merchant account in Settings, or add a payout account (PUT /api/business/payout-details) before publishing, so ticket money can be sent to you.",
+            "Add your PayChangu secret key in Settings, then save it, before publishing. Ticket money goes straight into your own account, so buyers cannot pay until the key is set.",
         },
         { status: 400 },
       );

@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { busRoutes, businessProfiles, payments, schedules } from "@/drizzle/schema";
 import { resolveBuyer } from "@/lib/buyer";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
-import { resolveMerchantAccount } from "@/lib/merchant";
+import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
 import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail, startPaychanguPayment } from "@/lib/paychangu";
 import { getSeatState, parseSeatLabels, SEAT_HOLD_MINUTES } from "@/lib/bus-seats";
 import type { BusPurchaseIntent } from "@/lib/purchase";
@@ -92,8 +92,12 @@ export async function POST(req: NextRequest) {
     };
     const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
     const narrative = `Seat ${seats.join(", ")} - ${routeTitle}`.slice(0, 100);
-    // Pay the operator's own merchant account when it is connected, else the platform collects.
+    // Seat money must go straight to the operator's own merchant account. Without their PayChangu
+    // secret key the sale cannot go through.
     const merchant = await resolveMerchantAccount(row.schedule.businessProfileId);
+    if (merchant.mode !== "business" || !merchant.secretKey) {
+      return NextResponse.json({ error: SELLER_PAYMENT_NOT_SET }, { status: 400 });
+    }
     const collection = merchant.mode;
 
     const [payment] = await db
