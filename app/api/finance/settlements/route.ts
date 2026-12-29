@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const status = new URL(req.url).searchParams.get("status");

@@ -31,7 +31,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const eventId = Number((await params).id);
     if (!Number.isInteger(eventId)) return NextResponse.json({ error: "Invalid event ID" }, { status: 400 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     let businessProfileId = profile?.id ?? null;
     let allowed = Boolean(profile);
     if (!allowed) {

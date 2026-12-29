@@ -33,7 +33,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       .where(eq(events.id, eventId))
       .limit(1);
     if (!record) return NextResponse.json({ error: "This event no longer exists." }, { status: 404 });
-    if (record.ownerId !== user.id) {
+    if (record.ownerId !== user.ownerId) {
       const [membership] = await db
         .select({ id: teamMembers.id })
         .from(teamMembers)

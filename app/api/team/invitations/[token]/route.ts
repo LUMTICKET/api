@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { teamInvitations, teamMembers, users } from "@/drizzle/schema";
+import { businessProfiles, teamInvitations, teamMembers, users } from "@/drizzle/schema";
 import type { TeamInvitation } from "@/drizzle/schema";
 import { getCurrentUser } from "@/lib/auth-kyb";
 import {
@@ -68,7 +68,24 @@ export async function GET(req: NextRequest, { params }: Params) {
     if (result.error) {
       return NextResponse.json({ error: result.error.message }, { status: result.error.status });
     }
-    return NextResponse.json(result.invitation);
+    const { invitation } = result;
+    const [profile] = await db
+      .select({ businessName: businessProfiles.businessName })
+      .from(businessProfiles)
+      .where(eq(businessProfiles.id, invitation.businessProfileId))
+      .limit(1);
+    const [account] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${normalizeEmail(invitation.email)}`)
+      .limit(1);
+    return NextResponse.json({
+      email: invitation.email,
+      name: invitation.name,
+      role: invitation.role,
+      businessName: profile?.businessName ?? "",
+      hasAccount: Boolean(account),
+    });
   } catch (error) {
     console.error("Get invitation token error:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
@@ -234,6 +251,22 @@ async function acceptWithSession(req: NextRequest, invitation: TeamInvitation) {
   const user = await getCurrentUser(req);
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  // The link only works for the address it was sent to.
+  if (normalizeEmail(user.email) !== normalizeEmail(invitation.email)) {
+    return NextResponse.json({ error: `Sign in as ${invitation.email} to accept this invitation.` }, { status: 403 });
+  }
+  const [ownBusiness] = await db
+    .select({ id: businessProfiles.id })
+    .from(businessProfiles)
+    .where(eq(businessProfiles.userId, user.id))
+    .limit(1);
+  if (ownBusiness) {
+    return NextResponse.json(
+      { error: "This account runs its own business. Ask to be invited with another email." },
+      { status: 409 },
+    );
   }
 
   const [existingMember] = await db

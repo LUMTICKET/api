@@ -3,6 +3,7 @@ import { validateSessionToken } from "./auth";
 import { db } from "./db";
 import { users } from "@/drizzle/schema";
 import { eq } from "drizzle-orm";
+import { getMemberAccess, memberMay } from "./team-access";
 import { ensureOperationalSchema } from "./ensure-schema";
 
 export async function getCurrentUser(req: NextRequest) {
@@ -22,7 +23,11 @@ export async function getCurrentUser(req: NextRequest) {
       .from(users)
       .where(eq(users.id, decoded.userId))
       .limit(1);
-    return user || null;
+    if (!user) return null;
+    // ownerId is whose business data this request works on. user.id stays the person acting.
+    const access = await getMemberAccess(user.id);
+    const allowed = access && memberMay(access, req.method, req.nextUrl.pathname);
+    return { ...user, ownerId: allowed ? access.ownerId : user.id };
   } catch {
     return null;
   }

@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     await ensureOperationalSchema();
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
     return NextResponse.json({
       configured: hasPayoutAccount(profile),
@@ -42,7 +42,7 @@ export async function PUT(req: NextRequest) {
     await ensureOperationalSchema();
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const body = await req.json().catch(() => null);

@@ -38,7 +38,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
 
     const eventId = Number((await params).id);
     if (!Number.isInteger(eventId)) return NextResponse.json({ error: "Invalid event ID" }, { status: 400 });
-    const access = await getEventAdmin(eventId, user.id);
+    const access = await getEventAdmin(eventId, user.ownerId);
     if (!access) return NextResponse.json({ error: "Event not found or admin access required" }, { status: 404 });
 
     const body = await req.json();
@@ -172,7 +172,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const eventId = Number((await params).id);
-    const access = await getEventAdmin(eventId, user.id);
+    const access = await getEventAdmin(eventId, user.ownerId);
     if (!access) return NextResponse.json({ error: "Event not found" }, { status: 404 });
     const tickets = await db.select().from(ticketTypes).where(eq(ticketTypes.eventId, eventId));
     return NextResponse.json({ ...access.event, image: publicPosterUrl(access.event.id, access.event.image, access.event.updatedAt), tickets });
@@ -190,7 +190,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const eventId = Number((await params).id);
     if (!Number.isInteger(eventId)) return NextResponse.json({ error: "Invalid event ID" }, { status: 400 });
-    const access = await getEventAdmin(eventId, user.id);
+    const access = await getEventAdmin(eventId, user.ownerId);
     if (!access) return NextResponse.json({ error: "Event not found or admin access required" }, { status: 404 });
 
     const ticketRows = await db.select({ id: ticketTypes.id }).from(ticketTypes).where(eq(ticketTypes.eventId, eventId));

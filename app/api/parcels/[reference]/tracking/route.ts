@@ -41,7 +41,7 @@ export async function GET(
         .where(
           and(
             eq(businessProfiles.id, parcel.businessProfileId),
-            eq(businessProfiles.userId, user.id)
+            eq(businessProfiles.userId, user.ownerId)
           )
         )
         .limit(1);

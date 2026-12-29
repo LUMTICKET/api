@@ -31,7 +31,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       })
       .from(businessDocuments)
       .innerJoin(businessProfiles, eq(businessDocuments.businessProfileId, businessProfiles.id))
-      .where(and(eq(businessDocuments.id, id), eq(businessProfiles.userId, user.id)))
+      .where(and(eq(businessDocuments.id, id), eq(businessProfiles.userId, user.ownerId)))
       .limit(1);
 
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });

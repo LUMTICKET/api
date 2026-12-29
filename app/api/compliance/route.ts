@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const rows = await db
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const body = await req.json();
@@ -85,7 +85,7 @@ export async function PUT(req: NextRequest) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const id = parseId(new URL(req.url).searchParams.get("id") ?? "");
@@ -124,7 +124,7 @@ export async function DELETE(req: NextRequest) {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const id = parseId(new URL(req.url).searchParams.get("id") ?? "");

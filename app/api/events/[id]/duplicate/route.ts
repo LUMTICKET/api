@@ -28,7 +28,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .where(eq(events.id, sourceId))
       .limit(1);
     if (!record) return NextResponse.json({ error: "This event no longer exists." }, { status: 404 });
-    if (record.ownerId !== user.id) {
+    if (record.ownerId !== user.ownerId) {
       const [membership] = await db
         .select({ id: teamMembers.id })
         .from(teamMembers)

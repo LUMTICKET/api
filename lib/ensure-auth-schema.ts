@@ -28,6 +28,7 @@ export function ensureAuthSchema(): Promise<void> {
 async function runEnsure() {
   // business_profiles.business_type_id references business_types.
   await ensureBusinessTypes();
+  await db.execute(sql`ALTER TABLE IF EXISTS "team_invitations" ADD COLUMN IF NOT EXISTS "tabs" jsonb`);
 
   await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "phone" varchar(50)`);
   await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "business_id" varchar(32)`);

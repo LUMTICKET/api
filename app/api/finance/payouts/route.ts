@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     await ensureOperationalSchema();
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     let rows = await db.select().from(payouts).where(eq(payouts.businessProfileId, profile.id)).orderBy(desc(payouts.createdAt)).limit(200);

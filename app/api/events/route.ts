@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const [profile] = await db
       .select()
       .from(businessProfiles)
-      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.id)))
+      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.ownerId)))
       .limit(1);
     if (!profile) return NextResponse.json({ error: "Business profile not found or not owned by user" }, { status: 404 });
     // Ticket money goes straight into the seller's own PayChangu merchant account, so the secret key
@@ -184,7 +184,7 @@ export async function GET(req: NextRequest) {
     const [profile] = await db
       .select({ id: businessProfiles.id })
       .from(businessProfiles)
-      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.id)))
+      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.ownerId)))
       .limit(1);
     if (!profile) return NextResponse.json({ error: "Business profile not found or not owned by user" }, { status: 404 });
 

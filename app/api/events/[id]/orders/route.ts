@@ -39,7 +39,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     if (!user) return NextResponse.json({ error: "Please sign in again to view orders." }, { status: 401 });
     const eventId = Number((await params).id);
     if (!Number.isInteger(eventId)) return NextResponse.json({ error: "Invalid event ID" }, { status: 400 });
-    const access = await getEventAccess(eventId, user.id);
+    const access = await getEventAccess(eventId, user.ownerId);
     if (!access) return NextResponse.json({ error: "Event not found or you do not have access to it." }, { status: 404 });
 
     const ticketRows = await db.select().from(ticketTypes).where(eq(ticketTypes.eventId, eventId));
@@ -165,7 +165,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     if (!Number.isInteger(eventId) || !Number.isInteger(bookingId)) {
       return NextResponse.json({ error: "Check the event and order, then try again." }, { status: 400 });
     }
-    const access = await getEventAccess(eventId, user.id);
+    const access = await getEventAccess(eventId, user.ownerId);
     if (!access) return NextResponse.json({ error: "Event not found or you do not have access to it." }, { status: 404 });
 
     const result = await db.transaction(async (tx) => {

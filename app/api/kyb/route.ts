@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     const existing = await db
       .select()
       .from(businessProfiles)
-      .where(eq(businessProfiles.userId, user.id))
+      .where(eq(businessProfiles.userId, user.ownerId))
       .limit(1);
 
     if (existing.length > 0) {
@@ -111,13 +111,17 @@ export async function GET(req: NextRequest) {
     const [profile] = await db
       .select()
       .from(businessProfiles)
-      .where(eq(businessProfiles.userId, user.id))
+      .where(eq(businessProfiles.userId, user.ownerId))
       .limit(1);
 
     if (!profile) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
+    if (user.ownerId !== user.id) {
+      const { id, businessName, email, phone, address, city, country, type, isVerified } = profile;
+      return NextResponse.json({ id, businessName, email, phone, address, city, country, type, isVerified });
+    }
     return NextResponse.json(profile);
   } catch (err) {
     console.error("KYB get error:", err);

@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     const [profile] = await db
       .select()
       .from(businessProfiles)
-      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.id)))
+      .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.ownerId)))
       .limit(1);
 
     if (!profile) {

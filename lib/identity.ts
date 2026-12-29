@@ -7,6 +7,7 @@ import {
   getBusinessTypeForUser,
   serializeBusinessType,
 } from "@/lib/business-types";
+import { getMemberAccess } from "@/lib/team-access";
 
 /** Roles an account can hold inside a business. `owner` is implicit. */
 export type AccountRole = "owner" | "admin" | "operator" | "viewer";
@@ -108,8 +109,10 @@ export async function getIdentityForUser(user: User): Promise<UserIdentity> {
  * and the role the account signs in with.
  */
 export async function buildAuthUser(user: User) {
+  const access = await getMemberAccess(user.id);
   const [businessType, identity] = await Promise.all([
-    getBusinessTypeForUser(user.id),
+    // A team member works in the inviting business's workspace.
+    getBusinessTypeForUser(access?.ownerId ?? user.id),
     getIdentityForUser(user),
   ]);
 
@@ -125,7 +128,9 @@ export async function buildAuthUser(user: User) {
     businessProfileId: identity.businessProfileId,
     businessName: identity.businessName,
     role: identity.role,
-    permissions: identity.permissions,
+    permissions: access ? access.tabs : identity.permissions,
+    isTeamMember: Boolean(access),
+    ...(access ? { role: access.level } : {}),
     businessType: serializeBusinessType(businessType),
   };
 }

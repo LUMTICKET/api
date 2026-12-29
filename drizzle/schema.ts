@@ -204,6 +204,8 @@ export const teamInvitations = pgTable("team_invitations", {
   role: varchar("role", { length: 50 }).notNull().$type<"admin" | "operator" | "viewer">(),
   roleId: integer("role_id").references(() => teamRoles.id, { onDelete: "set null" }),
   token: varchar("token", { length: 255 }).notNull().unique(),
+  /** Dashboard tabs this person may open. Null on old invitations: the role's tabs apply. */
+  tabs: jsonb("tabs").$type<string[]>(),
   status: varchar("status", { length: 20 })
     .notNull()
     .default("pending")

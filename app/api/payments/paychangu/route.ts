@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Enter a valid Malawian mobile money number, e.g. 0999 123 456" }, { status: 400 });
     }
 
-    const profile = await getManagedProfile(businessProfileId, user.id);
+    const profile = await getManagedProfile(businessProfileId, user.ownerId);
     if (!profile) return NextResponse.json({ error: "You need to be the owner or an admin of this business to pay the publishing fee." }, { status: 403 });
 
     const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`; // 18 chars, unique per payment
@@ -140,7 +140,7 @@ export async function GET(req: NextRequest) {
     const businessProfileId = Number(params.get("businessProfileId"));
     if (!businessProfileId) return NextResponse.json({ error: "businessProfileId is required" }, { status: 400 });
 
-    const profile = await getManagedProfile(businessProfileId, user.id);
+    const profile = await getManagedProfile(businessProfileId, user.ownerId);
     if (!profile) return NextResponse.json({ error: "You need to be the owner or an admin of this business to view its payments." }, { status: 403 });
 
     const paymentId = Number(params.get("paymentId"));

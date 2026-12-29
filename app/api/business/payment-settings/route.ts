@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     await ensureOperationalSchema();
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const [settings, commission] = await Promise.all([
@@ -56,7 +56,7 @@ export async function PUT(req: NextRequest) {
     await ensureOperationalSchema();
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
 
     const body = await req.json().catch(() => null);
@@ -125,7 +125,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const user = await getCurrentUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const profile = await getProfileByUserId(user.id);
+    const profile = await getProfileByUserId(user.ownerId);
     if (!profile) return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
     await clearMerchantSecretKey(profile.id);
     return NextResponse.json(await merchantSettingsView(profile.id));

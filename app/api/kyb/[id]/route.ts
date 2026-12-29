@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       .where(
         and(
           eq(businessProfiles.id, profileId),
-          eq(businessProfiles.userId, user.id)
+          eq(businessProfiles.userId, user.ownerId)
         )
       )
       .limit(1);
@@ -65,7 +65,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
       .where(
         and(
           eq(businessProfiles.id, profileId),
-          eq(businessProfiles.userId, user.id)
+          eq(businessProfiles.userId, user.ownerId)
         )
       )
       .limit(1);
@@ -127,7 +127,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       .where(
         and(
           eq(businessProfiles.id, profileId),
-          eq(businessProfiles.userId, user.id)
+          eq(businessProfiles.userId, user.ownerId)
         )
       )
       .limit(1);

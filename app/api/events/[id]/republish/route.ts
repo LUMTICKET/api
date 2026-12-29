@@ -25,7 +25,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       .where(eq(events.id, eventId)).limit(1);
     if (!owned) return NextResponse.json({ error: "This event no longer exists." }, { status: 404 });
     // The owner or an admin of the business may republish (the same people who can edit / delete the event).
-    if (owned.ownerId !== user.id) {
+    if (owned.ownerId !== user.ownerId) {
       const [membership] = await db.select({ id: teamMembers.id }).from(teamMembers).where(and(
         eq(teamMembers.businessProfileId, owned.event.businessProfileId), eq(teamMembers.userId, user.id), eq(teamMembers.role, "admin"),
       )).limit(1);
