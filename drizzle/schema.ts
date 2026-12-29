@@ -160,6 +160,24 @@ export const businessProfiles = pgTable("business_profiles", {
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });
 
+/** Uploaded verification documents for a business profile (bytes kept as a data URL). */
+export const businessDocuments = pgTable("business_documents", {
+  id: serial("id").primaryKey(),
+  businessProfileId: integer("business_profile_id")
+    .notNull()
+    .references(() => businessProfiles.id, { onDelete: "cascade" }),
+  docType: varchar("doc_type", { length: 60 }).notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  fileName: varchar("file_name", { length: 255 }),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  sizeBytes: integer("size_bytes").notNull().default(0),
+  dataUrl: text("data_url").notNull(),
+  status: varchar("status", { length: 20 }).notNull().default("pending")
+    .$type<"pending" | "approved" | "rejected">(),
+  uploadedAt: timestamp("uploaded_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
 export const teamRoles = pgTable("team_roles", {
   id: serial("id").primaryKey(),
   businessProfileId: integer("business_profile_id")
