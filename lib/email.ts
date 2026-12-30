@@ -400,3 +400,26 @@ export async function sendPasswordChangedEmail(p: { to: string; name?: string | 
     html,
   });
 }
+
+/** Asks a business owner to change or add documents before their account can be verified. */
+export async function sendVerificationChangesEmail(p: {
+  to: string;
+  businessName: string;
+  note?: string | null;
+}) {
+  const note = (p.note ?? "").trim();
+  const rows: [string, string][] = note ? [["What to change", note]] : [];
+  const html = simpleEmail(
+    "Action needed on your verification",
+    `Hi <strong style="color:#fafafa;">${esc(p.businessName)}</strong>, we reviewed your business profile and documents. More information or a change is needed before your account can be verified.`,
+    rows,
+    "Sign in to your Lumticket business dashboard, open Business profile -> Documents, upload the requested files or make the changes, then submit again. Reply to this email if you need help.",
+  );
+  await getTransport().sendMail({
+    from: process.env.FROM_EMAIL || "Lumticket <support@lumticket.com>",
+    to: p.to,
+    subject: "Action needed on your Lumticket verification",
+    text: `Hello ${p.businessName},\n\nWe reviewed your business profile and documents. More information or a change is needed before your account can be verified.${note ? `\n\nWhat to change:\n${note}` : ""}\n\nSign in to your Lumticket business dashboard, open Business profile -> Documents, upload the requested files or make the changes, then submit again.`,
+    html,
+  });
+}

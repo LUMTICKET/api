@@ -1041,7 +1041,11 @@ audit log.
   verification flag and account status (`active|suspended`), and `DELETE ?id=` removes a business
   with no bookings, payments or invoices (suspend it instead when it has financial history).
 - `GET /api/admin/verification` — KYC review queue joined with business profiles and documents;
+  `?id=<profileId>` returns one provider with the full business/owner details and documents;
   `POST {businessProfileId, decision, note?}` decides (`approve|request_changes|reject`).
+  `request_changes` emails the provider through the SMTP settings and returns `emailSent`.
+- `GET /api/admin/documents/:id` — streams a provider's uploaded verification document to the
+  signed-in administrator (used by the View button on the verification screen).
 - `GET /api/admin/bookings` — platform-wide bookings with `?kind=`/`?status=` filters.
 - `GET /api/admin/categories` — service categories (business types); `POST`/`PATCH ?id=`
   create or update a category.
@@ -1053,7 +1057,6 @@ audit log.
 - `GET /api/admin/channels` — retail counters/channels; `POST`/`PATCH ?id=` create or update
   (status `active|pending|suspended`).
 - `GET /api/admin/ticket-selling` — booking officers (role assignments).
-- `GET /api/admin/schedules` — provider schedules with `?providerId=` filter.
 - `GET /api/admin/disputes` — disputes; `POST` opens one, `PATCH ?id=` resolves/asks/rejects.
 - `GET /api/admin/reports` — analytics by country/category/period.
 - `GET /api/admin/roles` — platform RBAC (roles, permissions, assignments).
