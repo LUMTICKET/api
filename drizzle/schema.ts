@@ -115,7 +115,7 @@ export const emailVerifications = pgTable("email_verifications", {
 
 export const sessions = pgTable("sessions", {
   id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull(),
   email: varchar("email", { length: 255 }).notNull(),
   sessionId: varchar("session_id", { length: 255 }).notNull().unique(),
   refreshTokenHash: varchar("refresh_token_hash", { length: 255 }).notNull(),

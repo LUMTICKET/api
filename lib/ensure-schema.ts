@@ -780,7 +780,11 @@ async function runEnsure() {
     ON CONFLICT DO NOTHING
   `);
 
+  // Admins now live in admin_lumticket, so sessions must not require a users.id FK.
+  await db.execute(sql`ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_user_id_users_id_fk"`).catch(() => undefined);
+
   // Platform administrators live in their own table, separate from business users.
+  await db.execute(sql`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM "admin_lumticket" WHERE id >= 1000000) THEN UPDATE "admin_lumticket" SET id = 1000000 + id WHERE id < 1000000; END IF; END $$`).catch(() => undefined);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "admin_lumticket" (
       "id" serial PRIMARY KEY,
@@ -793,15 +797,15 @@ async function runEnsure() {
       "updated_at" timestamp DEFAULT now() NOT NULL
     )
   `);
-  await db.execute(sql`ALTER SEQUENCE IF EXISTS "admin_lumticket_id_seq" RESTART WITH 1000000`).catch(() => undefined);
+  await db.execute(sql`ALTER SEQUENCE IF EXISTS "admin_lumticket_id_seq" RESTART WITH 10000000`).catch(() => undefined);
 
   // Seed the first platform administrators (idempotent).
   await db.execute(sql`
-    INSERT INTO "admin_lumticket" ("email", "password", "name", "two_factor_enabled")
-    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
-           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
-           ('admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
-    ON CONFLICT DO NOTHING
+    INSERT INTO "admin_lumticket" ("id", "email", "password", "name", "two_factor_enabled")
+    VALUES (1000001, 'preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           (1000002, 'preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           (1000003, 'admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
+    ON CONFLICT ("email") DO NOTHING
   `);
   await db.execute(sql`
     UPDATE "admin_lumticket" a

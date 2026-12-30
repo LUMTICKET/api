@@ -65,6 +65,8 @@ if (missing.length > 0) {
 // Seed the platform administrators (idempotent) so they exist right after deploy.
 try {
   const seedSql = postgres(url, { max: 1 });
+  await seedSql`ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_user_id_users_id_fk"`.catch(() => {});
+  await seedSql`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='admin_lumticket') AND NOT EXISTS (SELECT 1 FROM "admin_lumticket" WHERE id >= 1000000) THEN UPDATE "admin_lumticket" SET id = 1000000 + id WHERE id < 1000000; END IF; END $$`.catch(() => {});
   await seedSql`
     CREATE TABLE IF NOT EXISTS "admin_lumticket" (
       "id" serial PRIMARY KEY,
@@ -78,11 +80,11 @@ try {
     )
   `;
   await seedSql`
-    INSERT INTO "admin_lumticket" ("email", "password", "name", "two_factor_enabled")
-    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
-           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
-           ('admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
-    ON CONFLICT DO NOTHING
+    INSERT INTO "admin_lumticket" ("id", "email", "password", "name", "two_factor_enabled")
+    VALUES (1000001, 'preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           (1000002, 'preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           (1000003, 'admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
+    ON CONFLICT ("email") DO NOTHING
   `;
   await seedSql.end({ timeout: 5 });
   console.log("[db] Platform admin seed applied.");
