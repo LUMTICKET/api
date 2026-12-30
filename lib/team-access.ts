@@ -69,14 +69,14 @@ const TABS: Record<string, { write?: string[]; read?: string[] }> = {
   staff: { write: ["staff", "drivers"] },
   compliance: { write: ["compliance"] },
   routes: {
-    write: ["routes", "flights/routes", "flights/routes/*"],
-    read: ["terminals", "flights/airports", "flights/routes"],
+    write: ["routes", "flights/routes", "flights/routes/*", "flights/airports", "flights/airports/*"],
+    read: ["terminals", "flights/airports", "flights/airports/*", "flights/routes"],
   },
   seats: {
     write: ["seat-templates", "flights/aircraft", "flights/aircraft/*"],
     read: ["flights/aircraft", "flights/airports"],
   },
-  terminals: { write: ["terminals"], read: ["flights/airports"] },
+  terminals: { write: ["terminals", "flights/airports", "flights/airports/*"], read: ["flights/airports", "flights/airports/*"] },
   flights: {
     write: ["flights", "flights/*", "flights/*/publish", "flights/*/pause", "flights/*/resume", "flights/*/publishing-payment", "payments/paychangu"],
     read: ["flights", "flights/*", "flights/*/manifest", "flights/airports", "flights/routes", "flights/aircraft"],

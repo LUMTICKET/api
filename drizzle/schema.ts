@@ -956,9 +956,10 @@ export type FlightSeatJson = {
 export type FlightBookingStatus = "confirmed" | "cancelled" | "refunded" | "completed";
 export type FlightPassengerStatus = "booked" | "checked_in" | "boarded" | "cancelled" | "refunded";
 
-/** Managed airport directory (admin-seeded, IANA timezone per airport). */
+/** Airport directory. Shared seeded rows have no owner; operators own the airports they add. */
 export const airports = pgTable("airports", {
   code: varchar("code", { length: 3 }).primaryKey(),
+  businessProfileId: integer("business_profile_id").references(() => businessProfiles.id, { onDelete: "cascade" }),
   icao: varchar("icao", { length: 4 }),
   name: varchar("name", { length: 255 }).notNull(),
   city: varchar("city", { length: 120 }).notNull(),

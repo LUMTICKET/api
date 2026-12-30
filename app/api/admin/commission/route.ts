@@ -53,11 +53,19 @@ export async function PUT(req: NextRequest) {
       .where(eq(commissionRules.service, service))
       .limit(1);
 
-    const [updated] = await db
-      .update(commissionRules)
-      .set({ rate: rate.toFixed(2), effectiveFrom: new Date() })
-      .where(eq(commissionRules.service, service))
-      .returning();
+    let updated;
+    if (existing) {
+      [updated] = await db
+        .update(commissionRules)
+        .set({ rate: rate.toFixed(2), effectiveFrom: new Date() })
+        .where(eq(commissionRules.service, service))
+        .returning();
+    } else {
+      [updated] = await db
+        .insert(commissionRules)
+        .values({ service, rate: rate.toFixed(2) })
+        .returning();
+    }
 
     await createPlatformAudit(
       user.email ?? `user-${user.id}`,

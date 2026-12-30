@@ -1036,8 +1036,10 @@ audit log.
 
 - `GET /api/admin/overview` — live platform KPIs, attention list and category totals.
 - `GET /api/admin/customers` — customer directory; `PATCH ?id=` updates name/phone/email/country/status.
-- `GET /api/admin/providers` — provider directory; `PATCH ?id=` sets account status
-  (`active|suspended`) and commission rate.
+- `GET` `POST` `PATCH` `DELETE /api/admin/providers` — provider directory; `POST` creates the owner login
+  and business profile, `PATCH ?id=` edits profile details, service category, commission rate,
+  verification flag and account status (`active|suspended`), and `DELETE ?id=` removes a business
+  with no bookings, payments or invoices (suspend it instead when it has financial history).
 - `GET /api/admin/verification` — KYC review queue joined with business profiles and documents;
   `POST {businessProfileId, decision, note?}` decides (`approve|request_changes|reject`).
 - `GET /api/admin/bookings` — platform-wide bookings with `?kind=`/`?status=` filters.
@@ -1045,9 +1047,9 @@ audit log.
   create or update a category.
 - `GET /api/admin/countries` — countries and currencies; `POST`/`PATCH ?code=` create or update.
 - `GET /api/admin/gateways` — payment gateways; `POST`/`PATCH ?id=` create or update.
-- `GET /api/admin/transactions` — payments/transactions with filters; `PATCH ?id=` updates status.
+- `GET /api/admin/transactions` — payments/transactions with filters.
 - `GET /api/admin/commissions` — commission invoices; `POST {action: "remind", id?}` emails reminders.
-- `GET /api/admin/invoices` — invoice list with status filter.
+- `GET /api/admin/invoices` — invoice list.
 - `GET /api/admin/channels` — retail counters/channels; `POST`/`PATCH ?id=` create or update
   (status `active|pending|suspended`).
 - `GET /api/admin/ticket-selling` — booking officers (role assignments).
@@ -1060,7 +1062,9 @@ audit log.
 - `GET /api/admin/pos` — POS channels with open till and today's sales; `POST` runs
   `open-till`/`close-till`/`sale` actions.
 - `GET /api/admin/commission` / `PUT /api/admin/commission` — commission rules per service
-  (`bus`, `events`, `parcels`, `agent`, `gateway`); `PUT {service, rate}` upserts and audits.
+  (`bus`, `events`, `parcels`, `agent`, `gateway`); `PUT {service, rate}` inserts or updates the rule and audits it.
+- `GET /api/admin/payouts` — payouts with provider, amounts, status and platform revenue totals;
+  `POST` retries open/failed payouts.
 - `GET /api/admin/kyc` — KYC review queue joined with business profiles. `POST /api/admin/kyc`
   decides ({id, status `approved|rejected|re-verification`, riskTier?}); approving also sets
   `business_profiles.is_verified`.

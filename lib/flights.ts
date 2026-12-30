@@ -337,9 +337,75 @@ export function validateFlightRouteInput(raw: unknown, existing?: FlightRouteRow
   };
 }
 
+export type NormalizedAirport = {
+  code: string;
+  icao: string | null;
+  name: string;
+  city: string;
+  country: string;
+  timezone: string;
+  terminals: string[];
+  isActive: boolean;
+};
+
+/** Validates an airport and its terminal labels. Existing airports keep their IATA code. */
+export function validateAirportInput(raw: unknown, existing?: Airport): NormalizedAirport {
+  if (!isRecord(raw)) throw new FlightError("Send the airport details as JSON.");
+  const source: Record<string, unknown> = existing
+    ? {
+        icao: existing.icao ?? "",
+        name: existing.name,
+        city: existing.city,
+        country: existing.country,
+        timezone: existing.timezone,
+        terminals: existing.terminals ?? [],
+        isActive: existing.isActive,
+        ...raw,
+        code: existing.code,
+      }
+    : raw;
+
+  const code = requiredText(source.code, "IATA code", 3, 3).toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) throw new FlightError("IATA code must be 3 letters.");
+  const icaoText = optionalText(source.icao, "ICAO code", 4);
+  const icao = icaoText ? icaoText.toUpperCase() : null;
+  if (icao && !/^[A-Z]{4}$/.test(icao)) throw new FlightError("ICAO code must be 4 letters.");
+  const name = requiredText(source.name, "Airport name", 255, 2);
+  const city = requiredText(source.city, "City", 120, 2);
+  const country = requiredText(source.country, "Country", 120, 2);
+  const timezone = requiredText(source.timezone, "Timezone", 64, 3);
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new FlightError("Use a valid IANA timezone, e.g. Africa/Blantyre.");
+  }
+  const rawTerminals = Array.isArray(source.terminals) ? source.terminals : [];
+  const terminals: string[] = [];
+  for (const item of rawTerminals) {
+    if (typeof item !== "string") continue;
+    const label = item.trim();
+    if (!label) continue;
+    if (label.length > 60) throw new FlightError("A terminal name must be 60 characters or fewer.");
+    if (!terminals.some((existingLabel) => existingLabel.toLowerCase() === label.toLowerCase())) terminals.push(label);
+  }
+  if (terminals.length > 20) throw new FlightError("An airport can have at most 20 terminals.");
+  return {
+    code,
+    icao,
+    name,
+    city,
+    country,
+    timezone,
+    terminals,
+    isActive: bool(source.isActive, true),
+  };
+}
+
 export function toAirportView(row: Airport) {
   return {
     code: row.code,
+    businessProfileId: row.businessProfileId ?? null,
+    isShared: row.businessProfileId == null,
     icao: row.icao ?? null,
     name: row.name,
     city: row.city,

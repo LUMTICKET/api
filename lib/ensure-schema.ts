@@ -322,6 +322,7 @@ async function runEnsure() {
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "airports" (
       "code" varchar(3) PRIMARY KEY,
+      "business_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE CASCADE,
       "icao" varchar(4),
       "name" varchar(255) NOT NULL,
       "city" varchar(120) NOT NULL,
@@ -333,6 +334,8 @@ async function runEnsure() {
       "updated_at" timestamp DEFAULT now() NOT NULL
     )
   `);
+  await db.execute(sql`ALTER TABLE "airports" ADD COLUMN IF NOT EXISTS "business_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE CASCADE`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "airports_profile_idx" ON "airports" ("business_profile_id")`);
   await db.execute(sql`
     INSERT INTO "airports" ("code", "icao", "name", "city", "country", "timezone", "terminals") VALUES
       ('LLW', 'FWKI', 'Kamuzu International Airport', 'Lilongwe', 'Malawi', 'Africa/Blantyre', '["International","Domestic"]'::jsonb),
