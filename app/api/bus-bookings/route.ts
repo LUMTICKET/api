@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { busBookings, schedules } from "@/drizzle/schema";
 import type { BusPassengerJson } from "@/drizzle/schema";
 import { makeReference } from "@/lib/ownership";
+import { ensureCustomerRecord } from "@/lib/customers";
 import { idFrom, requireProfile, toBooking } from "@/lib/transport-api";
 
 const CHANNELS = ["online", "pos", "counter", "phone", "agent"] as const;
@@ -151,6 +152,12 @@ export async function POST(req: NextRequest) {
       .returning();
 
     await addSeatsSold(scheduleId, seats.length);
+
+    await ensureCustomerRecord({
+      name: contactName,
+      phone: body.contactPhone ? String(body.contactPhone) : null,
+      country: profile.country,
+    }).catch((err) => console.error("ensureCustomerRecord failed:", err));
 
     return NextResponse.json(toBooking(created), { status: 201 });
   } catch (err) {

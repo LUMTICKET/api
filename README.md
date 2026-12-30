@@ -1034,6 +1034,31 @@ assigned yet) any authenticated user passes so the endpoints are usable out of t
 roles and set `ADMIN_STRICT=1` to lock this down. Every admin mutation writes to the platform
 audit log.
 
+- `GET /api/admin/overview` — live platform KPIs, attention list and category totals.
+- `GET /api/admin/customers` — customer directory; `PATCH ?id=` updates name/phone/email/country/status.
+- `GET /api/admin/providers` — provider directory; `PATCH ?id=` sets account status
+  (`active|suspended`) and commission rate.
+- `GET /api/admin/verification` — KYC review queue joined with business profiles and documents;
+  `POST {businessProfileId, decision, note?}` decides (`approve|request_changes|reject`).
+- `GET /api/admin/bookings` — platform-wide bookings with `?kind=`/`?status=` filters.
+- `GET /api/admin/categories` — service categories (business types); `POST`/`PATCH ?id=`
+  create or update a category.
+- `GET /api/admin/countries` — countries and currencies; `POST`/`PATCH ?code=` create or update.
+- `GET /api/admin/gateways` — payment gateways; `POST`/`PATCH ?id=` create or update.
+- `GET /api/admin/transactions` — payments/transactions with filters; `PATCH ?id=` updates status.
+- `GET /api/admin/commissions` — commission invoices; `POST {action: "remind", id?}` emails reminders.
+- `GET /api/admin/invoices` — invoice list with status filter.
+- `GET /api/admin/channels` — retail counters/channels; `POST`/`PATCH ?id=` create or update
+  (status `active|pending|suspended`).
+- `GET /api/admin/ticket-selling` — booking officers (role assignments).
+- `GET /api/admin/schedules` — provider schedules with `?providerId=` filter.
+- `GET /api/admin/disputes` — disputes; `POST` opens one, `PATCH ?id=` resolves/asks/rejects.
+- `GET /api/admin/reports` — analytics by country/category/period.
+- `GET /api/admin/roles` — platform RBAC (roles, permissions, assignments).
+- `GET /api/admin/settings` — platform settings; `PUT` updates them.
+- `GET /api/admin/invitations` — platform invitations; `POST` creates one.
+- `GET /api/admin/pos` — POS channels with open till and today's sales; `POST` runs
+  `open-till`/`close-till`/`sale` actions.
 - `GET /api/admin/commission` / `PUT /api/admin/commission` — commission rules per service
   (`bus`, `events`, `parcels`, `agent`, `gateway`); `PUT {service, rate}` upserts and audits.
 - `GET /api/admin/kyc` — KYC review queue joined with business profiles. `POST /api/admin/kyc`

@@ -246,7 +246,8 @@ async function runEnsure() {
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "pos_transactions" (
       "id" serial PRIMARY KEY,
-      "agent_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "agent_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "channel_id" integer,
       "occurred_at" timestamptz DEFAULT now() NOT NULL,
       "kind" varchar(20) NOT NULL,
       "reference" varchar(64),
@@ -259,7 +260,8 @@ async function runEnsure() {
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "till_sessions" (
       "id" serial PRIMARY KEY,
-      "agent_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "agent_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "channel_id" integer,
       "opened_at" timestamptz DEFAULT now() NOT NULL,
       "closed_at" timestamptz,
       "opening_float" integer DEFAULT 0 NOT NULL,
@@ -620,4 +622,159 @@ async function runEnsure() {
 
   // PayChangu is the only payment provider; new rows default to it (existing rows keep their provider).
   await db.execute(sql`ALTER TABLE "payments" ALTER COLUMN "provider" SET DEFAULT 'paychangu'`);
+
+  /* ── Admin management tables (customers, gateways, retail channels, disputes, settings) ── */
+  await db.execute(sql`
+    ALTER TABLE "pos_transactions"
+      ADD COLUMN IF NOT EXISTS "channel_id" integer,
+      ALTER COLUMN "agent_profile_id" DROP NOT NULL
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "pos_transactions_channel_idx" ON "pos_transactions" ("channel_id")`);
+  await db.execute(sql`
+    ALTER TABLE "till_sessions"
+      ADD COLUMN IF NOT EXISTS "channel_id" integer,
+      ALTER COLUMN "agent_profile_id" DROP NOT NULL
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "till_sessions_channel_idx" ON "till_sessions" ("channel_id")`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "customers" (
+      "id" serial PRIMARY KEY,
+      "user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "name" varchar(255) NOT NULL,
+      "phone" varchar(50),
+      "email" varchar(255),
+      "country" varchar(100),
+      "status" varchar(20) DEFAULT 'active' NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "customers_user_idx" ON "customers" ("user_id")`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "payment_gateways" (
+      "id" serial PRIMARY KEY,
+      "name" varchar(100) NOT NULL UNIQUE,
+      "provider" varchar(50) DEFAULT 'paychangu' NOT NULL,
+      "countries" jsonb DEFAULT '[]'::jsonb,
+      "status" varchar(20) DEFAULT 'active' NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "retail_channels" (
+      "id" serial PRIMARY KEY,
+      "name" varchar(255) NOT NULL,
+      "kind" varchar(20) DEFAULT 'retailer' NOT NULL,
+      "business_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE SET NULL,
+      "location" varchar(255),
+      "city" varchar(100),
+      "phone" varchar(50),
+      "status" varchar(20) DEFAULT 'active' NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "disputes" (
+      "id" serial PRIMARY KEY,
+      "reference" varchar(64) NOT NULL UNIQUE,
+      "customer_name" varchar(255) NOT NULL,
+      "business_profile_id" integer REFERENCES "business_profiles"("id") ON DELETE SET NULL,
+      "booking_ref" varchar(64),
+      "subject" varchar(255),
+      "amount" integer DEFAULT 0 NOT NULL,
+      "currency" varchar(3) DEFAULT 'MWK' NOT NULL,
+      "status" varchar(20) DEFAULT 'open' NOT NULL,
+      "note" text,
+      "resolved_by" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "resolved_at" timestamp,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+
+  await db.execute(sql`ALTER TABLE "kyc_reviews" ADD COLUMN IF NOT EXISTS "note" text`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "platform_settings" (
+      "id" integer PRIMARY KEY DEFAULT 1,
+      "platform_name" varchar(255) DEFAULT 'Lumticket' NOT NULL,
+      "support_phone" varchar(50),
+      "support_email" varchar(255),
+      "default_commission" numeric(5, 2) DEFAULT 7.00 NOT NULL,
+      "require_provider_verification" boolean DEFAULT true NOT NULL,
+      "allow_guest_checkout" boolean DEFAULT true NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "platform_invitations" (
+      "id" serial PRIMARY KEY,
+      "email" varchar(255) NOT NULL,
+      "role_id" integer REFERENCES "platform_roles"("id") ON DELETE SET NULL,
+      "token" varchar(255) NOT NULL UNIQUE,
+      "status" varchar(20) DEFAULT 'pending' NOT NULL,
+      "invited_by" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "expires_at" timestamp NOT NULL,
+      "accepted_at" timestamp,
+      "created_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+
+  // Default settings row and payment gateway (idempotent).
+  await db.execute(sql`
+    INSERT INTO "platform_settings" ("id", "platform_name") VALUES (1, 'Lumticket')
+    ON CONFLICT ("id") DO NOTHING
+  `);
+  await db.execute(sql`
+    INSERT INTO "payment_gateways" ("name", "provider", "countries", "status")
+    VALUES ('PayChangu', 'paychangu', '["Malawi"]'::jsonb, 'active')
+    ON CONFLICT ("name") DO NOTHING
+  `);
+
+  // Admin console permissions and default staff roles for the Roles screen.
+  await db.execute(sql`
+    INSERT INTO "permissions" ("key") VALUES
+      ('manage-customers'), ('manage-providers'), ('manage-settings')
+    ON CONFLICT ("key") DO NOTHING
+  `);
+  await db.execute(sql`
+    INSERT INTO "platform_roles" ("name", "scope") VALUES
+      ('Finance', 'platform'), ('Support', 'platform'), ('Verifier', 'platform')
+    ON CONFLICT ("name") DO NOTHING
+  `);
+  await db.execute(sql`
+    INSERT INTO "platform_role_permissions" ("role_id", "permission_id")
+    SELECT r.id, p.id FROM "platform_roles" r CROSS JOIN "permissions" p
+    WHERE r.name = 'Super Admin'
+    ON CONFLICT DO NOTHING
+  `);
+  await db.execute(sql`
+    INSERT INTO "platform_role_permissions" ("role_id", "permission_id")
+    SELECT r.id, p.id FROM "platform_roles" r JOIN "permissions" p ON p.key = ANY(ARRAY[
+      CASE r.name WHEN 'Finance' THEN 'manage-commission'
+                  WHEN 'Support' THEN 'manage-customers'
+                  WHEN 'Verifier' THEN 'manage-providers'
+      END
+    ])
+    WHERE r.name IN ('Finance', 'Support', 'Verifier')
+    ON CONFLICT DO NOTHING
+  `);
+  await db.execute(sql`
+    INSERT INTO "platform_role_permissions" ("role_id", "permission_id")
+    SELECT r.id, p.id FROM "platform_roles" r JOIN "permissions" p ON p.key = ANY(ARRAY[
+      CASE r.name WHEN 'Finance' THEN 'view-finance'
+                  WHEN 'Support' THEN 'support-actions'
+                  WHEN 'Verifier' THEN 'review-kyc'
+      END
+    ])
+    WHERE r.name IN ('Finance', 'Support', 'Verifier')
+    ON CONFLICT DO NOTHING
+  `);
 }

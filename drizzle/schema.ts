@@ -874,9 +874,10 @@ export const scanEvents = pgTable("scan_events", {
 
 export const posTransactions = pgTable("pos_transactions", {
   id: serial("id").primaryKey(),
-  agentProfileId: integer("agent_profile_id")
-    .notNull()
-    .references(() => businessProfiles.id, { onDelete: "cascade" }),
+  /** The business that owns the POS. Null for an independent retailer channel. */
+  agentProfileId: integer("agent_profile_id").references(() => businessProfiles.id, { onDelete: "cascade" }),
+  /** The counter / retailer channel the sale belongs to (retail_channels.id). */
+  channelId: integer("channel_id"),
   occurredAt: timestamp("occurred_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
   kind: varchar("kind", { length: 20 })
     .notNull()
@@ -892,9 +893,10 @@ export const posTransactions = pgTable("pos_transactions", {
 
 export const tillSessions = pgTable("till_sessions", {
   id: serial("id").primaryKey(),
-  agentProfileId: integer("agent_profile_id")
-    .notNull()
-    .references(() => businessProfiles.id, { onDelete: "cascade" }),
+  /** The business that owns the POS. Null for an independent retailer channel. */
+  agentProfileId: integer("agent_profile_id").references(() => businessProfiles.id, { onDelete: "cascade" }),
+  /** The counter / retailer channel the till belongs to (retail_channels.id). */
+  channelId: integer("channel_id"),
   openedAt: timestamp("opened_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
   closedAt: timestamp("closed_at", { mode: "date", withTimezone: true }),
   openingFloat: integer("opening_float").notNull().default(0),
@@ -1010,6 +1012,8 @@ export const kycReviews = pgTable("kyc_reviews", {
     .default("pending")
     .$type<"pending" | "approved" | "rejected" | "re-verification">(),
   reviewerId: integer("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+  /** Admin note saved with the decision (shown on the Provider verification screen). */
+  note: text("note"),
   decidedAt: timestamp("decided_at", { mode: "date", withTimezone: true }),
   createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
@@ -1389,3 +1393,99 @@ export const busTicketInstances = pgTable("bus_ticket_instances", {
   status: varchar("status", { length: 20 }).notNull().default("valid"),
   createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
 });
+
+/* ════════════════════════════════════════════════════════════════
+   Admin management tables (customers, gateways, retail channels,
+   disputes, settings, platform invitations) — mirrors ensure-schema.ts
+   ════════════════════════════════════════════════════════════════ */
+
+/** A ticket buyer / platform customer the admin team manages. */
+export const customers = pgTable("customers", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  name: varchar("name", { length: 255 }).notNull(),
+  phone: varchar("phone", { length: 50 }),
+  email: varchar("email", { length: 255 }),
+  country: varchar("country", { length: 100 }),
+  status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "suspended">(),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** Payment gateways the platform can use, and the countries they serve. */
+export const paymentGateways = pgTable("payment_gateways", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 100 }).notNull().unique(),
+  /** Provider key stored on payments.provider (paychangu, ...). */
+  provider: varchar("provider", { length: 50 }).notNull().default("paychangu"),
+  countries: jsonb("countries").$type<string[]>().default([]),
+  status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "paused">(),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** Retailers, agents and business counters that sell tickets at POS. */
+export const retailChannels = pgTable("retail_channels", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  /** retailer: independent seller; agent: commission agent; counter: a company's own sales desk. */
+  kind: varchar("kind", { length: 20 }).notNull().default("retailer").$type<"retailer" | "agent" | "counter">(),
+  /** The company a counter belongs to (null for independent retailers). */
+  businessProfileId: integer("business_profile_id").references(() => businessProfiles.id, { onDelete: "set null" }),
+  location: varchar("location", { length: 255 }),
+  city: varchar("city", { length: 100 }),
+  phone: varchar("phone", { length: 50 }),
+  status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "pending" | "suspended">(),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** Customer disputes escalated to the platform. */
+export const disputes = pgTable("disputes", {
+  id: serial("id").primaryKey(),
+  reference: varchar("reference", { length: 64 }).notNull().unique(),
+  customerName: varchar("customer_name", { length: 255 }).notNull(),
+  businessProfileId: integer("business_profile_id").references(() => businessProfiles.id, { onDelete: "set null" }),
+  bookingRef: varchar("booking_ref", { length: 64 }),
+  subject: varchar("subject", { length: 255 }),
+  amount: integer("amount").notNull().default(0),
+  currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+  status: varchar("status", { length: 20 }).notNull().default("open").$type<"open" | "resolved" | "rejected">(),
+  note: text("note"),
+  resolvedBy: integer("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  resolvedAt: timestamp("resolved_at", { mode: "date" }),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** Single-row platform system settings (id = 1). */
+export const platformSettings = pgTable("platform_settings", {
+  id: integer("id").primaryKey().default(1),
+  platformName: varchar("platform_name", { length: 255 }).notNull().default("Lumticket"),
+  supportPhone: varchar("support_phone", { length: 50 }),
+  supportEmail: varchar("support_email", { length: 255 }),
+  defaultCommission: numeric("default_commission", { precision: 5, scale: 2 }).notNull().default("7.00"),
+  requireProviderVerification: boolean("require_provider_verification").notNull().default(true),
+  allowGuestCheckout: boolean("allow_guest_checkout").notNull().default(true),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** Pending platform-staff invitations ("Invite administrator"). */
+export const platformInvitations = pgTable("platform_invitations", {
+  id: serial("id").primaryKey(),
+  email: varchar("email", { length: 255 }).notNull(),
+  roleId: integer("role_id").references(() => platformRoles.id, { onDelete: "set null" }),
+  token: varchar("token", { length: 255 }).notNull().unique(),
+  status: varchar("status", { length: 20 }).notNull().default("pending").$type<"pending" | "accepted" | "expired">(),
+  invitedBy: integer("invited_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+  acceptedAt: timestamp("accepted_at", { mode: "date" }),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+export type Customer = typeof customers.$inferSelect;
+export type PaymentGateway = typeof paymentGateways.$inferSelect;
+export type RetailChannel = typeof retailChannels.$inferSelect;
+export type Dispute = typeof disputes.$inferSelect;
+export type PlatformSettings = typeof platformSettings.$inferSelect;
+export type PlatformInvitation = typeof platformInvitations.$inferSelect;

@@ -31,6 +31,11 @@ export const DEFAULT_BUSINESS_TYPES: DefaultBusinessType[] = [
     slug: "tour-operator",
     description: "Tours, parks, attractions, and travel experiences",
   },
+  {
+    name: "Courier / Parcel Operator",
+    slug: "parcel-operator",
+    description: "Parcel and courier delivery services",
+  },
 ];
 
 let ensurePromise: Promise<void> | null = null;

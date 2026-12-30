@@ -1,103 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { supportCases } from "@/drizzle/schema";
 import { createPlatformAudit, getPlatformUser } from "@/lib/admin";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { parseId } from "@/lib/ownership";
 
-const kinds = ["bus", "event", "parcel"] as const;
 const statuses = ["open", "waiting", "resolved"] as const;
 
-/**
- * Support console (staff SupportConsolePanel).
- * GET /api/admin/support-cases — list with optional ?status= / ?kind= filters.
- * POST /api/admin/support-cases — {customerName, subject required, reference?, kind?}.
- * PATCH /api/admin/support-cases?id=<id> — {status} moves the case.
- */
+function statusLabel(status: string) {
+  if (status === "resolved") return "Resolved";
+  if (status === "waiting") return "Waiting";
+  return "Open";
+}
+
 export async function GET(req: NextRequest) {
   try {
     await ensureOperationalSchema();
     const user = await getPlatformUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const params = new URL(req.url).searchParams;
-    const status = params.get("status");
-    const kind = params.get("kind");
-    if (status && !(statuses as readonly string[]).includes(status)) {
-      return NextResponse.json({ error: "status must be open, waiting, or resolved" }, { status: 400 });
-    }
-    if (kind && !(kinds as readonly string[]).includes(kind)) {
-      return NextResponse.json({ error: "kind must be bus, event, or parcel" }, { status: 400 });
-    }
+    const rows = await db
+      .select()
+      .from(supportCases)
+      .orderBy(desc(supportCases.createdAt))
+      .limit(300);
 
-    let rows;
-    if (status && kind) {
-      rows = await db
-        .select()
-        .from(supportCases)
-        .where(
-          and(
-            eq(supportCases.status, status as "open" | "waiting" | "resolved"),
-            eq(supportCases.kind, kind as "bus" | "event" | "parcel")
-          )
-        )
-        .orderBy(desc(supportCases.openedAt))
-        .limit(200);
-    } else if (status) {
-      rows = await db
-        .select()
-        .from(supportCases)
-        .where(eq(supportCases.status, status as "open" | "waiting" | "resolved"))
-        .orderBy(desc(supportCases.openedAt))
-        .limit(200);
-    } else if (kind) {
-      rows = await db
-        .select()
-        .from(supportCases)
-        .where(eq(supportCases.kind, kind as "bus" | "event" | "parcel"))
-        .orderBy(desc(supportCases.openedAt))
-        .limit(200);
-    } else {
-      rows = await db.select().from(supportCases).orderBy(desc(supportCases.openedAt)).limit(200);
-    }
-
-    return NextResponse.json({ cases: rows });
+    return NextResponse.json({
+      cases: rows.map((r) => ({
+        id: r.id,
+        reference: r.reference ?? `#${r.id}`,
+        customerName: r.customerName,
+        subject: r.subject,
+        kind: r.kind,
+        status: statusLabel(r.status),
+        rawStatus: r.status,
+        openedAt: r.openedAt,
+        createdAt: r.createdAt,
+      })),
+    });
   } catch (err) {
-    console.error("List support cases error:", err);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
-  }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    await ensureOperationalSchema();
-    const user = await getPlatformUser(req);
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-    const body = await req.json();
-    if (!body.customerName || !body.subject) {
-      return NextResponse.json({ error: "customerName and subject are required" }, { status: 400 });
-    }
-    const kind = body.kind ?? "bus";
-    if (!kinds.includes(kind)) {
-      return NextResponse.json({ error: "kind must be bus, event, or parcel" }, { status: 400 });
-    }
-
-    const [created] = await db
-      .insert(supportCases)
-      .values({
-        reference: body.reference ?? null,
-        customerName: String(body.customerName),
-        subject: String(body.subject),
-        kind,
-        status: statuses.includes(body.status) ? body.status : "open",
-      })
-      .returning();
-
-    return NextResponse.json(created, { status: 201 });
-  } catch (err) {
-    console.error("Create support case error:", err);
+    console.error("Admin list support cases error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }
@@ -112,28 +55,25 @@ export async function PATCH(req: NextRequest) {
     if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
 
     const body = await req.json();
-    const status = body.status;
-    if (!statuses.includes(status)) {
-      return NextResponse.json({ error: "status must be open, waiting, or resolved" }, { status: 400 });
+    const status = String(body.status ?? "").toLowerCase();
+    if (!statuses.includes(status as (typeof statuses)[number])) {
+      return NextResponse.json({ error: "status must be open, waiting or resolved" }, { status: 400 });
     }
+
+    const [existing] = await db.select().from(supportCases).where(eq(supportCases.id, id)).limit(1);
+    if (!existing) return NextResponse.json({ error: "Support case not found" }, { status: 404 });
 
     const [updated] = await db
       .update(supportCases)
-      .set({ status, updatedAt: new Date() })
+      .set({ status: status as (typeof statuses)[number], updatedAt: new Date() })
       .where(eq(supportCases.id, id))
       .returning();
 
-    if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-    await createPlatformAudit(
-      user.email ?? `user-${user.id}`,
-      `Support case → ${status}`,
-      `case/${updated.reference ?? updated.id}`
-    );
+    await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated support case", `support-case/${existing.reference ?? id}`);
 
     return NextResponse.json(updated);
   } catch (err) {
-    console.error("Update support case error:", err);
+    console.error("Admin update support case error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

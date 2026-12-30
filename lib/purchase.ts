@@ -3,6 +3,7 @@ import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { busBookings, bookings, busRoutes, businessProfiles, events, payments, reconciliationFlags, schedules, ticketTypes, users, type Booking } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { linkCustomerForPayment } from "@/lib/customers";
 
 /** Stored in payments.metadata when a customer starts a ticket purchase. */
 export type PurchaseIntent = {
@@ -56,7 +57,7 @@ export async function fulfilTicketPurchase(paymentId: number): Promise<Fulfilmen
   await ensureOperationalSchema();
   const [pay] = await db.select({ metadata: payments.metadata }).from(payments).where(eq(payments.id, paymentId)).limit(1);
   if (pay && readBusIntent(pay.metadata)) return fulfilBusPurchase(paymentId);
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
     if (!payment || payment.status !== "succeeded") return { problem: "not-ready" as const };
@@ -120,6 +121,10 @@ export async function fulfilTicketPurchase(paymentId: number): Promise<Fulfilmen
     }
     return { booking };
   });
+  if (result.booking) {
+    await linkCustomerForPayment(paymentId).catch((err) => console.error("linkCustomerForPayment failed:", err));
+  }
+  return result;
 }
 
 /**
@@ -127,7 +132,7 @@ export async function fulfilTicketPurchase(paymentId: number): Promise<Fulfilmen
  * bumps the departure's seats_sold. If the seats were taken meanwhile the payment is flagged for refund.
  */
 export async function fulfilBusPurchase(paymentId: number): Promise<Fulfilment> {
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
     if (!payment || payment.status !== "succeeded") return { problem: "not-ready" as const };
@@ -214,4 +219,8 @@ export async function fulfilBusPurchase(paymentId: number): Promise<Fulfilment> 
       .returning();
     return { booking };
   });
+  if (result.booking) {
+    await linkCustomerForPayment(paymentId).catch((err) => console.error("linkCustomerForPayment failed:", err));
+  }
+  return result;
 }

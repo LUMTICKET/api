@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { bookings } from "@/drizzle/schema";
 import { getCurrentUser } from "@/lib/auth-kyb";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { ensureCustomerRecord } from "@/lib/customers";
 
 const kinds = ["bus", "event", "parcel"] as const;
 const statuses = ["upcoming", "completed", "in-transit", "delivered", "cancelled"] as const;
@@ -70,6 +71,14 @@ export async function POST(req: NextRequest) {
         status,
       })
       .returning();
+
+    await ensureCustomerRecord({
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      country: user.country,
+    }).catch((err) => console.error("ensureCustomerRecord failed:", err));
 
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
