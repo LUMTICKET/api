@@ -19,12 +19,8 @@ export async function DELETE(req: NextRequest) {
     if (idParam) {
       targetId = Number(idParam);
     } else if (emailParam) {
-      const [found] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(${users.email}) = ${emailParam.trim().toLowerCase()}`)
-        .limit(1);
-      targetId = found?.id ?? null;
+      const foundRows = await db.execute<{ id: number }>(sql`SELECT id FROM "admin_lumticket" WHERE lower(email) = ${emailParam.trim().toLowerCase()} LIMIT 1`);
+      targetId = foundRows[0]?.id ?? null;
     }
 
     if (!targetId || !Number.isFinite(targetId)) {
@@ -34,8 +30,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "You cannot delete your own account" }, { status: 400 });
     }
 
-    await db.delete(userPlatformRoles).where(eq(userPlatformRoles.userId, targetId));
-    await db.delete(users).where(eq(users.id, targetId));
+    await db.execute(sql`DELETE FROM "admin_lumticket" WHERE id = ${targetId}`);
 
     await createPlatformAudit(user.email ?? `user-${user.id}`, "Deleted administrator", `platform/${emailParam ?? targetId}`);
     return NextResponse.json({ ok: true });

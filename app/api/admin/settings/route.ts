@@ -24,18 +24,13 @@ async function readSettings() {
 
 async function listAdmins() {
   const adminRows = await db.execute<{ id: number; email: string; name: string | null }>(sql`
-    SELECT u.id, u.email, u.name
-    FROM users u
-    JOIN user_platform_roles upr ON upr.user_id = u.id
-    GROUP BY u.id
-    ORDER BY u.id ASC
+    SELECT id, email, name FROM "admin_lumticket" ORDER BY id ASC
   `);
   return adminRows.map((r) => ({ id: r.id, email: r.email, name: r.name }));
 }
 
 async function deleteAdminById(targetId: number, actor: string) {
-  await db.delete(userPlatformRoles).where(eq(userPlatformRoles.userId, targetId));
-  await db.delete(users).where(eq(users.id, targetId));
+  await db.execute(sql`DELETE FROM "admin_lumticket" WHERE id = ${targetId}`);
   await createPlatformAudit(actor, "Deleted administrator", `platform/${targetId}`);
 }
 
@@ -94,7 +89,7 @@ export async function PUT(req: NextRequest) {
         return NextResponse.json({ error: "adminPassword must be at least 8 characters" }, { status: 400 });
       }
       const hash = await hashPassword(newPassword);
-      await db.update(users).set({ password: hash, updatedAt: new Date() }).where(eq(users.id, user.id));
+      await db.execute(sql`UPDATE "admin_lumticket" SET password = ${hash}, updated_at = now() WHERE lower(email) = ${String(user.email ?? "").toLowerCase()}`);
       await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated admin password", "settings");
     }
 
@@ -105,15 +100,18 @@ export async function PUT(req: NextRequest) {
       }
       const password = body.newAdminPassword ? String(body.newAdminPassword) : "precious@23";
       const hash = await hashPassword(password);
-      const [existing] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
-      let adminUser = existing;
-      if (!adminUser) {
-        [adminUser] = await db
-          .insert(users)
-          .values({ email, password: hash, name: body.newAdminName ? String(body.newAdminName) : "Admin", country: "MW", isInBusiness: false, twoFactorEnabled: false })
-          .returning();
+      const existingRows = await db.execute<{ id: number }>(sql`SELECT id FROM "admin_lumticket" WHERE lower(email) = ${email} LIMIT 1`);
+      let adminId: number;
+      if (existingRows.length === 0) {
+        const inserted = await db.execute<{ id: number }>(sql`
+          INSERT INTO "admin_lumticket" (email, password, name, two_factor_enabled)
+          VALUES (${email}, ${hash}, ${body.newAdminName ? String(body.newAdminName) : "Admin"}, false)
+          RETURNING id
+        `);
+        adminId = inserted[0].id;
       } else {
-        await db.update(users).set({ password: hash }).where(eq(users.id, existing.id));
+        adminId = existingRows[0].id;
+        await db.execute(sql`UPDATE "admin_lumticket" SET password = ${hash} WHERE id = ${adminId}`);
       }
       let role: typeof platformRoles.$inferSelect | undefined;
       if (body.newAdminRoleId) {
@@ -123,8 +121,8 @@ export async function PUT(req: NextRequest) {
         const [r] = await db.select().from(platformRoles).where(eq(platformRoles.name, String(body.newAdminRoleName))).limit(1);
         role = r;
       }
-      if (role && adminUser) {
-        await db.insert(userPlatformRoles).values({ userId: adminUser.id, roleId: role.id }).onConflictDoNothing();
+      if (role) {
+        await db.execute(sql`UPDATE "admin_lumticket" SET role_id = ${role.id} WHERE id = ${adminId}`);
       }
       await createPlatformAudit(user.email ?? `user-${user.id}`, "Added administrator", `platform/${email}`);
     }
@@ -135,8 +133,8 @@ export async function PUT(req: NextRequest) {
         targetId = Number(body.deleteAdminId);
       } else {
         const email = String(body.deleteAdminEmail).trim().toLowerCase();
-        const [found] = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
-        targetId = found?.id ?? null;
+        const foundRows = await db.execute<{ id: number }>(sql`SELECT id FROM "admin_lumticket" WHERE lower(email) = ${email} LIMIT 1`);
+        targetId = foundRows[0]?.id ?? null;
       }
       if (targetId && Number.isFinite(targetId)) {
         if (targetId !== user.id) {
@@ -168,12 +166,8 @@ export async function DELETE(req: NextRequest) {
     if (idParam) {
       targetId = Number(idParam);
     } else if (emailParam) {
-      const [found] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(${users.email}) = ${emailParam.trim().toLowerCase()}`)
-        .limit(1);
-      targetId = found?.id ?? null;
+      const foundRows = await db.execute<{ id: number }>(sql`SELECT id FROM "admin_lumticket" WHERE lower(email) = ${emailParam.trim().toLowerCase()} LIMIT 1`);
+      targetId = foundRows[0]?.id ?? null;
     }
 
     if (!targetId || !Number.isFinite(targetId)) {

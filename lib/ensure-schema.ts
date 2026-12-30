@@ -780,17 +780,33 @@ async function runEnsure() {
     ON CONFLICT DO NOTHING
   `);
 
+  // Platform administrators live in their own table, separate from business users.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "admin_lumticket" (
+      "id" serial PRIMARY KEY,
+      "email" varchar(255) NOT NULL UNIQUE,
+      "password" text,
+      "name" varchar(255),
+      "role_id" integer REFERENCES "platform_roles" ("id") ON DELETE SET NULL,
+      "two_factor_enabled" boolean DEFAULT false NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`ALTER SEQUENCE IF EXISTS "admin_lumticket_id_seq" RESTART WITH 1000000`).catch(() => undefined);
+
   // Seed the first platform administrators (idempotent).
   await db.execute(sql`
-    INSERT INTO "users" ("email", "password", "name", "phone", "country", "is_in_business", "two_factor_enabled")
-    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', '+265999000000', 'MW', false, false),
-           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', '+265999000000', 'MW', false, false)
-    ON CONFLICT ("email") DO NOTHING
+    INSERT INTO "admin_lumticket" ("email", "password", "name", "two_factor_enabled")
+    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           ('admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
+    ON CONFLICT DO NOTHING
   `);
   await db.execute(sql`
-    INSERT INTO "user_platform_roles" ("user_id", "role_id")
-    SELECT u.id, r.id FROM "users" u, "platform_roles" r
-    WHERE u.email IN ('preciousnamondwe@gmail.com', 'preciousnamondwe8@gmail.com') AND r.name = 'Super Admin'
-    ON CONFLICT DO NOTHING
+    UPDATE "admin_lumticket" a
+    SET "role_id" = r.id
+    FROM "platform_roles" r
+    WHERE r.name = 'Super Admin' AND a.role_id IS NULL
   `);
 }

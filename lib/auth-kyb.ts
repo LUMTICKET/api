@@ -18,11 +18,7 @@ export async function getCurrentUser(req: NextRequest) {
     const decoded = await validateSessionToken(token);
     if (!decoded) return null;
 
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, decoded.userId))
-      .limit(1);
+    let user: any = await (await import("./auth")).getUserById(decoded.userId);
     if (!user) return null;
     // ownerId is whose business data this request works on. user.id stays the person acting.
     const access = await getMemberAccess(user.id);

@@ -20,6 +20,12 @@ export async function getPlatformUser(req: NextRequest) {
   const user = await getCurrentUser(req);
   if (!user) return null;
 
+  // Platform administrators stored in admin_lumticket always have platform access.
+  const adminRows = await db.execute<{ id: number }>(
+    sql`SELECT id FROM "admin_lumticket" WHERE lower(email) = ${String(user.email ?? "").toLowerCase()} LIMIT 1`
+  );
+  if (adminRows.length > 0) return user;
+
   const assignedRows = await db.execute<{ count: string }>(
     sql`SELECT COUNT(*)::text AS count FROM "user_platform_roles"`
   );

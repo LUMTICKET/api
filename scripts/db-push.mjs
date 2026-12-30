@@ -62,4 +62,32 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
+// Seed the platform administrators (idempotent) so they exist right after deploy.
+try {
+  const seedSql = postgres(url, { max: 1 });
+  await seedSql`
+    CREATE TABLE IF NOT EXISTS "admin_lumticket" (
+      "id" serial PRIMARY KEY,
+      "email" varchar(255) NOT NULL UNIQUE,
+      "password" text,
+      "name" varchar(255),
+      "role_id" integer,
+      "two_factor_enabled" boolean DEFAULT false NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `;
+  await seedSql`
+    INSERT INTO "admin_lumticket" ("email", "password", "name", "two_factor_enabled")
+    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false),
+           ('admin@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', false)
+    ON CONFLICT DO NOTHING
+  `;
+  await seedSql.end({ timeout: 5 });
+  console.log("[db] Platform admin seed applied.");
+} catch (err) {
+  console.error(`[db] Platform admin seed failed: ${err.message}`);
+}
+
 console.log("[db] Schema is up to date.");

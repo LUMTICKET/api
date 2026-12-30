@@ -57,6 +57,18 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });
 
+/* ── Platform administrators (separate from business users) ── */
+export const adminLumticket = pgTable("admin_lumticket", {
+  id: serial("id").primaryKey(),
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  password: text("password"),
+  name: varchar("name", { length: 255 }),
+  roleId: integer("role_id").references(() => platformRoles.id, { onDelete: "set null" }),
+  twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
 /* ── Two-factor login challenges (code sent to the account email) ── */
 export const twoFactorChallenges = pgTable("two_factor_challenges", {
   id: serial("id").primaryKey(),

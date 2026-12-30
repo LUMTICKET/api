@@ -14,9 +14,18 @@ export async function GET(req: NextRequest) {
     const rows = await db.execute<{ tabs: string[] | null }>(sql`
       SELECT r.tabs
       FROM platform_roles r
-      JOIN user_platform_roles upr ON upr.role_id = r.id
-      WHERE upr.user_id = ${user.id}
+      JOIN admin_lumticket a ON a.role_id = r.id
+      WHERE lower(a.email) = ${String(user.email ?? "").toLowerCase()}
     `);
+    if (rows.length === 0) {
+      const rows2 = await db.execute<{ tabs: string[] | null }>(sql`
+        SELECT r.tabs
+        FROM platform_roles r
+        JOIN user_platform_roles upr ON upr.role_id = r.id
+        WHERE upr.user_id = ${user.id}
+      `);
+      rows.push(...rows2);
+    }
 
     let allowedTabs: string[] | null = null;
     if (rows.length > 0) {

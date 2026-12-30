@@ -96,6 +96,9 @@ export async function findUserByIdentifier(identifier: string) {
   const raw = String(identifier ?? "").trim();
   if (!raw) return null;
 
+  const adminByEmail = await getAdminByEmail(raw);
+  if (adminByEmail) return adminByEmail;
+
   const email = normalizeEmail(raw);
   const phone = normalizePhone(raw);
   const businessId = raw.toUpperCase();
@@ -120,7 +123,59 @@ export async function findUserByIdentifier(identifier: string) {
   return user ?? null;
 }
 
+export async function getAdminById(id: number) {
+  const rows = await db.execute<{
+    id: number; email: string; password: string | null; name: string | null;
+    two_factor_enabled: boolean;
+  }>(sql`SELECT id, email, password, name, two_factor_enabled FROM "admin_lumticket" WHERE id = ${id} LIMIT 1`);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    email: r.email,
+    password: r.password,
+    name: r.name,
+    phone: null,
+    country: "MW",
+    businessId: null,
+    isInBusiness: false,
+    businessProfileId: null,
+    twoFactorEnabled: r.two_factor_enabled,
+    avatar: null,
+    businessTypeId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as unknown as (typeof users.$inferSelect);
+}
+
+export async function getAdminByEmail(email: string) {
+  const rows = await db.execute<{
+    id: number; email: string; password: string | null; name: string | null;
+    two_factor_enabled: boolean;
+  }>(sql`SELECT id, email, password, name, two_factor_enabled FROM "admin_lumticket" WHERE lower(email) = ${normalizeEmail(email)} LIMIT 1`);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    email: r.email,
+    password: r.password,
+    name: r.name,
+    phone: null,
+    country: "MW",
+    businessId: null,
+    isInBusiness: false,
+    businessProfileId: null,
+    twoFactorEnabled: r.two_factor_enabled,
+    avatar: null,
+    businessTypeId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as unknown as (typeof users.$inferSelect);
+}
+
 export async function getUserById(id: number) {
+  const admin = await getAdminById(id);
+  if (admin) return admin;
   const [user] = await db
     .select()
     .from(users)
