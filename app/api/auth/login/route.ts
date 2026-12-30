@@ -5,6 +5,7 @@ import {
   startSessionForUser,
 } from "@/lib/auth";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
+import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { buildAuthUser } from "@/lib/identity";
 import { createTwoFactorChallenge } from "@/lib/two-factor";
 
@@ -22,6 +23,9 @@ import { createTwoFactorChallenge } from "@/lib/two-factor";
  */
 export async function POST(req: NextRequest) {
   try {
+    // Bootstrap operational schema (tables + platform roles + seeded admins)
+    // so the two seeded administrators exist on a fresh database before lookup.
+    await ensureOperationalSchema().catch((err) => console.error("ensureOperationalSchema failed:", err));
     await ensureAuthSchema();
 
     const body = await req.json();

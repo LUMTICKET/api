@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserById, startSessionForUser } from "@/lib/auth";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
+import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { buildAuthUser } from "@/lib/identity";
 import { verifyTwoFactorChallenge } from "@/lib/two-factor";
 
@@ -14,6 +15,7 @@ import { verifyTwoFactorChallenge } from "@/lib/two-factor";
  */
 export async function POST(req: NextRequest) {
   try {
+    await ensureOperationalSchema().catch((err) => console.error("ensureOperationalSchema failed:", err));
     await ensureAuthSchema();
 
     const { challengeToken, code } = await req.json();
