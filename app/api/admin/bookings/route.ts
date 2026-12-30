@@ -9,13 +9,12 @@ const SERVICE_LABELS: Record<string, string> = {
   bus: "Bus",
   event: "Event",
   parcel: "Parcel",
-  flight: "Flight",
 };
 
 /**
  * Bookings and tickets (admin Bookings and tickets screen): every booking row
  * (online and counter bus bookings) with its service, provider, amount and status.
- * GET /api/admin/bookings?kind=bus|event|parcel|flight
+ * GET /api/admin/bookings?kind=bus|event|parcel
  */
 export async function GET(req: NextRequest) {
   try {

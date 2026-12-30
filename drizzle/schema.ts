@@ -952,8 +952,6 @@ export type FlightSeatJson = {
   position?: "window" | "middle" | "aisle" | "none";
   exitRow?: boolean;
   extraLegroom?: boolean;
-  /** Kept on the map but never sold, like a blocked bus seat. */
-  blocked?: boolean;
 };
 export type FlightBookingStatus = "confirmed" | "cancelled" | "refunded" | "completed";
 export type FlightPassengerStatus = "booked" | "checked_in" | "boarded" | "cancelled" | "refunded";

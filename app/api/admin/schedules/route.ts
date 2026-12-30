@@ -81,61 +81,11 @@ export async function GET(req: NextRequest) {
       LIMIT 300
     `);
 
-    const flights = await db.execute<{
-      id: number;
-      departure_at: string | Date;
-      status: string;
-      operation_status: string;
-      delay_minutes: number;
-      disruption_reason: string | null;
-      price: number;
-      seats_total: number;
-      seats_sold: number;
-      service: string;
-      provider: string;
-    }>(sql`
-      SELECT f."id", f."departure_at", f."status", f."operation_status", f."delay_minutes", f."disruption_reason",
-        COALESCE((SELECT MIN(ff."price") FROM "flight_fares" ff WHERE ff."flight_id" = f."id"), 0)::int AS price,
-        COALESCE((SELECT SUM(ff."seats_allocated") FROM "flight_fares" ff WHERE ff."flight_id" = f."id"), 0)::int AS seats_total,
-        (SELECT COUNT(*) FROM "flight_passengers" fp WHERE fp."flight_id" = f."id"
-          AND fp."status" IN ('booked', 'checked_in', 'boarded'))::int AS seats_sold,
-        f."flight_number" || ' · ' || f."origin_code" || ' → ' || f."destination_code" AS service,
-        bp."business_name" AS provider
-      FROM "flight_instances" f
-      JOIN "business_profiles" bp ON bp."id" = f."business_profile_id"
-      ORDER BY f."departure_at" ASC
-      LIMIT 300
-    `);
-
-    const flightRows = flights.map((f) => {
-      const operation = f.operation_status;
-      const state =
-        operation === "cancelled" ? "cancelled" : operation === "completed" ? "completed" : f.status;
-      return {
-        id: `flight-${f.id}`,
-        kind: "flight",
-        provider: f.provider,
-        service: f.service,
-        nextDate: f.departure_at,
-        change:
-          operation === "cancelled"
-            ? (f.disruption_reason ?? "Departure cancelled")
-            : f.delay_minutes
-              ? `Delayed ${f.delay_minutes} min`
-              : "None",
-        status: statusLabel(state === "pending_payment" || state === "ready_to_publish" ? "draft" : state),
-        rawStatus: state,
-        price: f.price,
-        seatsTotal: f.seats_total,
-        seatsSold: f.seats_sold,
-      };
-    });
-
-    const busRows = rows.map((r) => {
+    return NextResponse.json({
+      schedules: rows.map((r) => {
         const incidents = readIncidents(r.incidents);
         return {
           id: r.id,
-          kind: "bus",
           provider: r.provider,
           service: r.service,
           nextDate: r.departure_at,
@@ -146,12 +96,7 @@ export async function GET(req: NextRequest) {
           seatsTotal: r.seats_total,
           seatsSold: r.seats_sold,
         };
-    });
-
-    return NextResponse.json({
-      schedules: [...busRows, ...flightRows].sort(
-        (a, b) => new Date(a.nextDate).getTime() - new Date(b.nextDate).getTime(),
-      ),
+      }),
     });
   } catch (err) {
     console.error("Admin list schedules error:", err);

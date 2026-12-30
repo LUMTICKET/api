@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { flightAircraft, flightFares, flightInstances, payments } from "@/drizzle/schema";
+import { flightFares, flightInstances, payments } from "@/drizzle/schema";
 import { resolveBuyer } from "@/lib/buyer";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
@@ -22,7 +22,6 @@ import {
   prepareFlightBooking,
   type FlightBookingIntent,
 } from "@/lib/flights";
-import { parseFlightSeatChoice, takenFlightSeats } from "@/lib/flight-seats";
 
 const methods = ["tnm", "airtel"] as const;
 
@@ -124,27 +123,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Optional seat choice, as on buses: every seat must be free, sellable and in the fare's cabin.
-    let seats: string[] | undefined;
-    if (input.seats !== undefined && input.seats !== null) {
-      if (!fare.seatSelection) {
-        return NextResponse.json({ error: "Seats on this fare are assigned later." }, { status: 400 });
-      }
-      const [aircraft] = flight.aircraftId
-        ? await db.select().from(flightAircraft).where(eq(flightAircraft.id, flight.aircraftId)).limit(1)
-        : [];
-      const choice = parseFlightSeatChoice(input.seats, prepared.passengers.length, aircraft?.seats ?? [], fare.cabinClass);
-      if (!choice) {
-        return NextResponse.json({ error: "Choose one valid seat in this cabin for each passenger." }, { status: 400 });
-      }
-      const taken = await takenFlightSeats(flight.id);
-      const clash = choice.filter((seat) => taken.has(seat.toUpperCase()));
-      if (clash.length) {
-        return NextResponse.json({ error: `Seat ${clash.join(", ")} is no longer available.` }, { status: 409 });
-      }
-      seats = choice;
-    }
-
     // Money must land in the operator's verified merchant account. It is never collected into
     // the platform account for fare sales.
     const merchant = await resolveMerchantAccount(flight.businessProfileId);
@@ -166,7 +144,6 @@ export async function POST(req: NextRequest) {
       contactEmail: prepared.contactEmail,
       contactPhone: prepared.contactPhone,
       totalAmount: prepared.totalAmount,
-      ...(seats ? { seats } : {}),
     };
     const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
     const narrative = `Flight ${flight.flightNumber} ${flight.originCode} to ${flight.destinationCode} - ${fare.fareName}`.slice(0, 100);

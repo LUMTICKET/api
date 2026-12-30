@@ -44,32 +44,47 @@ export async function getMemberAccess(userId: number): Promise<MemberAccess | nu
   return { ownerId: row.ownerId, profileId: row.profileId, level: toLevel(row.role), tabs };
 }
 
-/** What every flight page loads alongside its own data. */
-const FLIGHT_READS = ["flights", "flights/\\d+", "flights/\\d+/manifest", "flights/airports", "flights/aircraft", "flights/routes"];
-
 /** Per tab: the API areas it may change, and the extra ones it only reads. */
 const TABS: Record<string, { write?: string[]; read?: string[] }> = {
-  fleet: { write: ["fleet", "flights/aircraft", "flights/aircraft/*"], read: ["seat-templates"] },
-  schedules: { write: ["schedules"], read: ["routes", "fleet", "drivers", "staff", "seat-templates", "terminals"] },
+  fleet: {
+    write: ["fleet", "flights/aircraft", "flights/aircraft/*"],
+    read: ["seat-templates", "flights/aircraft", "flights/airports"],
+  },
+  schedules: {
+    write: ["schedules", "flights", "flights/*", "flights/*/publish", "flights/*/pause", "flights/*/resume", "flights/*/publishing-payment", "flights/*/operation", "payments/paychangu"],
+    read: ["routes", "fleet", "drivers", "staff", "seat-templates", "terminals", "flights", "flights/*", "flights/*/manifest", "flights/airports", "flights/routes", "flights/aircraft"],
+  },
   bookings: {
-    write: ["bus-bookings", "flights/bookings/**"],
-    read: ["schedules", "routes", ...FLIGHT_READS],
+    write: ["bus-bookings", "flights/bookings/*/check-in"],
+    read: ["schedules", "routes", "flights", "flights/*", "flights/*/manifest", "flights/bookings", "flights/bookings/*"],
   },
   departures: {
-    write: ["departures", "bus-bookings", "flights/bookings/**", "flights/\\d+/operation", "flights/\\d+/boarding/*"],
-    read: ["schedules", "routes", "fleet", "drivers", "staff", ...FLIGHT_READS],
+    write: ["departures", "bus-bookings", "flights/*/operation", "flights/*/boarding", "flights/*/boarding/*"],
+    read: ["schedules", "routes", "fleet", "drivers", "staff", "flights", "flights/*", "flights/*/manifest"],
   },
   scanning: {
-    write: ["departures", "bus-bookings/*/board", "events/*/scan", "validations", "flights/\\d+/boarding/scan"],
-    read: ["schedules", "routes", "events", "events/*", ...FLIGHT_READS],
+    write: ["departures", "bus-bookings/*/board", "events/*/scan", "validations", "flights/*/boarding/scan", "flights/bookings/*/check-in"],
+    read: ["schedules", "routes", "events", "events/*", "flights", "flights/*", "flights/*/manifest", "flights/bookings/*"],
   },
   staff: { write: ["staff", "drivers"] },
   compliance: { write: ["compliance"] },
-  routes: { write: ["routes", "flights/routes", "flights/routes/*"], read: ["terminals", "flights/airports"] },
-  seats: { write: ["seat-templates", "flights/aircraft/*"], read: ["flights/aircraft"] },
-  flights: { write: ["flights", "flights/\\d+", "flights/\\d+/**", "payments/paychangu"], read: FLIGHT_READS },
-  "flights/new": { write: ["flights", "flights/\\d+", "flights/\\d+/**", "payments/paychangu"], read: FLIGHT_READS },
-  terminals: { write: ["terminals"] },
+  routes: {
+    write: ["routes", "flights/routes", "flights/routes/*"],
+    read: ["terminals", "flights/airports", "flights/routes"],
+  },
+  seats: {
+    write: ["seat-templates", "flights/aircraft", "flights/aircraft/*"],
+    read: ["flights/aircraft", "flights/airports"],
+  },
+  terminals: { write: ["terminals"], read: ["flights/airports"] },
+  flights: {
+    write: ["flights", "flights/*", "flights/*/publish", "flights/*/pause", "flights/*/resume", "flights/*/publishing-payment", "payments/paychangu"],
+    read: ["flights", "flights/*", "flights/*/manifest", "flights/airports", "flights/routes", "flights/aircraft"],
+  },
+  "flights/new": {
+    write: ["flights", "flights/*", "payments/paychangu"],
+    read: ["flights", "flights/*", "flights/airports", "flights/routes", "flights/aircraft"],
+  },
   trips: { write: ["events", "events/**", "payments/paychangu"] },
   "trips/new": { write: ["events", "events/**", "payments/paychangu"] },
   events: { write: ["events", "events/**", "payments/paychangu"] },

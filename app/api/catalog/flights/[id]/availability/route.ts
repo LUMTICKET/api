@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { airports, businessProfiles, flightAircraft, flightFares, flightInstances } from "@/drizzle/schema";
+import { airports, businessProfiles, flightFares, flightInstances } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
-import { takenFlightSeats } from "@/lib/flight-seats";
 import { airportsByCodeMap, fareBookedCounts, isFlightBookable, toPublicFlightView } from "@/lib/flights";
 
 /**
@@ -51,17 +50,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       destination: map.get(row.flight.destinationCode) ?? null,
       operator: { id: row.operator.id, businessName: row.operator.businessName, isVerified: row.operator.isVerified },
     });
-    const [aircraft] = row.flight.aircraftId
-      ? await db.select().from(flightAircraft).where(eq(flightAircraft.id, row.flight.aircraftId)).limit(1)
-      : [];
-    const taken = await takenFlightSeats(id);
-    const seatMap = (aircraft?.seats ?? []).map((seat) => ({
-      ...seat,
-      available: !seat.blocked && !taken.has(seat.seatNumber.toUpperCase()),
-    }));
-
     return NextResponse.json({
-      seatMap,
       flight: {
         ...view,
         fares: view.fares.filter(
