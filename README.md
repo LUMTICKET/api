@@ -1275,6 +1275,7 @@ also idempotently ensured at request time by `lib/ensure-schema.ts`.
 | `POST` | `/api/parcel-services/:id/pause` / `resume` | Pause, or resume after re-checking eligibility and the original payment |
 | `GET` | `/api/parcel-services/:id/image` | Service image (private for drafts, public for live listings) |
 | `GET` `POST` | `/api/parcels` | Parcel queue / register a shipment against a published service |
+| `GET` `PATCH` `DELETE` | `/api/parcels/:reference` | Read one shipment with its timeline / edit contact, address and rider details / delete an unpaid shipment that has not moved |
 | `POST` | `/api/parcels/:reference/status` | Move a shipment through the delivery workflow |
 | `POST` | `/api/parcels/:reference/assign` | Assign or change the rider |
 
@@ -1309,7 +1310,10 @@ are never hard-deleted.
 `registered → picked-up → in-transit → at-branch → out-for-delivery → delivered`, with
 `delivery-failed` (increments attempts), `cancelled`, and `returned` branches. Every change adds a
 `parcel_events` timeline row and an audit record. `out-for-delivery` needs a rider. `delivered`
-needs `receivedBy`, which is stored as proof of delivery.
+needs `receivedBy`, which is stored as proof of delivery. A shipment can be edited until it is delivered,
+cancelled or returned, but price, weight, category and payment status are not editable. A shipment can
+only be deleted while it is `registered` and unpaid; paid or moving shipments must be cancelled through
+the status workflow so their financial and tracking history stays intact.
 
 ### Parcel money flow and commission
 

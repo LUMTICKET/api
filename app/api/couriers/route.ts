@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
         activeParcels: sql<number>`(
           SELECT COUNT(*)::int FROM "parcels" p
           WHERE p."courier_id" = ${couriers.id}
-            AND p."status" NOT IN ('delivered', 'failed')
+            AND p."status" NOT IN ('delivered', 'failed', 'cancelled', 'returned')
         )`,
         createdAt: couriers.createdAt,
       })
