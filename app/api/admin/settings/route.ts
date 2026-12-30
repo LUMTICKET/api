@@ -22,28 +22,32 @@ async function readSettings() {
   };
 }
 
-/**
- * System settings (admin System settings screen).
- * GET /api/admin/settings — the platform settings row.
- * PUT /api/admin/settings — { platformName?, supportPhone?, supportEmail?,
- *   defaultCommission?, requireProviderVerification?, allowGuestCheckout? }.
- */
+async function listAdmins() {
+  const adminRows = await db.execute<{ id: number; email: string; name: string | null }>(sql`
+    SELECT u.id, u.email, u.name
+    FROM users u
+    JOIN user_platform_roles upr ON upr.user_id = u.id
+    GROUP BY u.id
+    ORDER BY u.id ASC
+  `);
+  return adminRows.map((r) => ({ id: r.id, email: r.email, name: r.name }));
+}
+
+async function deleteAdminById(targetId: number, actor: string) {
+  await db.delete(userPlatformRoles).where(eq(userPlatformRoles.userId, targetId));
+  await db.delete(users).where(eq(users.id, targetId));
+  await createPlatformAudit(actor, "Deleted administrator", `platform/${targetId}`);
+}
+
 export async function GET(req: NextRequest) {
   try {
     await ensureOperationalSchema();
     const user = await getPlatformUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const adminRows = await db.execute<{ id: number; email: string; name: string | null }>(sql`
-      SELECT u.id, u.email, u.name
-      FROM users u
-      JOIN user_platform_roles upr ON upr.user_id = u.id
-      GROUP BY u.id
-      ORDER BY u.id ASC
-    `);
     return NextResponse.json({
       settings: await readSettings(),
-      admins: adminRows.map((r) => ({ id: r.id, email: r.email, name: r.name })),
+      admins: await listAdmins(),
     });
   } catch (err) {
     console.error("Get platform settings error:", err);
@@ -81,10 +85,9 @@ export async function PUT(req: NextRequest) {
       patch.allowGuestCheckout = Boolean(body.allowGuestCheckout);
     }
 
-    await readSettings(); // makes sure the row exists
+    await readSettings();
     await db.update(platformSettings).set(patch).where(eq(platformSettings.id, 1));
 
-    // Update the signed-in admin's password when requested.
     if (body.adminPassword !== undefined && body.adminPassword !== null && String(body.adminPassword).trim()) {
       const newPassword = String(body.adminPassword);
       if (newPassword.length < 8) {
@@ -95,7 +98,6 @@ export async function PUT(req: NextRequest) {
       await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated admin password", "settings");
     }
 
-    // Create a new platform administrator when requested.
     if (body.newAdminEmail) {
       const email = String(body.newAdminEmail).trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -127,11 +129,64 @@ export async function PUT(req: NextRequest) {
       await createPlatformAudit(user.email ?? `user-${user.id}`, "Added administrator", `platform/${email}`);
     }
 
+    if (body.deleteAdminEmail || body.deleteAdminId) {
+      let targetId: number | null = null;
+      if (body.deleteAdminId) {
+        targetId = Number(body.deleteAdminId);
+      } else {
+        const email = String(body.deleteAdminEmail).trim().toLowerCase();
+        const [found] = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
+        targetId = found?.id ?? null;
+      }
+      if (targetId && Number.isFinite(targetId)) {
+        if (targetId !== user.id) {
+          await deleteAdminById(targetId, user.email ?? `user-${user.id}`);
+        }
+      }
+    }
+
     await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated system settings", "settings");
 
-    return NextResponse.json({ settings: await readSettings() });
+    return NextResponse.json({ settings: await readSettings(), admins: await listAdmins() });
   } catch (err) {
     console.error("Update platform settings error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    await ensureOperationalSchema();
+    const user = await getPlatformUser(req);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const url = new URL(req.url);
+    const idParam = url.searchParams.get("id") ?? url.searchParams.get("adminId");
+    const emailParam = url.searchParams.get("email") ?? url.searchParams.get("adminEmail");
+
+    let targetId: number | null = null;
+    if (idParam) {
+      targetId = Number(idParam);
+    } else if (emailParam) {
+      const [found] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = ${emailParam.trim().toLowerCase()}`)
+        .limit(1);
+      targetId = found?.id ?? null;
+    }
+
+    if (!targetId || !Number.isFinite(targetId)) {
+      return NextResponse.json({ error: "admin id or email is required" }, { status: 400 });
+    }
+    if (targetId === user.id) {
+      return NextResponse.json({ error: "You cannot delete your own account" }, { status: 400 });
+    }
+
+    await deleteAdminById(targetId, user.email ?? `user-${user.id}`);
+    return NextResponse.json({ ok: true, admins: await listAdmins() });
+  } catch (err) {
+    console.error("Delete administrator error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

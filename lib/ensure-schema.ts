@@ -780,16 +780,17 @@ async function runEnsure() {
     ON CONFLICT DO NOTHING
   `);
 
-  // Seed the first platform administrator (idempotent).
+  // Seed the first platform administrators (idempotent).
   await db.execute(sql`
     INSERT INTO "users" ("email", "password", "name", "phone", "country", "is_in_business", "two_factor_enabled")
-    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', '+265999000000', 'MW', false, false)
+    VALUES ('preciousnamondwe@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', '+265999000000', 'MW', false, false),
+           ('preciousnamondwe8@gmail.com', '$2b$12$id5HFLDOcR/QX4e1gh9z6eQiZBhiOAdYFUd4LfcGhpox4h3jbfo3y', 'Admin', '+265999000000', 'MW', false, false)
     ON CONFLICT ("email") DO NOTHING
   `);
   await db.execute(sql`
     INSERT INTO "user_platform_roles" ("user_id", "role_id")
     SELECT u.id, r.id FROM "users" u, "platform_roles" r
-    WHERE u.email = 'preciousnamondwe@gmail.com' AND r.name = 'Super Admin'
+    WHERE u.email IN ('preciousnamondwe@gmail.com', 'preciousnamondwe8@gmail.com') AND r.name = 'Super Admin'
     ON CONFLICT DO NOTHING
   `);
 }
