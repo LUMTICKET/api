@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { platformSettings } from "@/drizzle/schema";
+import { platformSettings, users, userPlatformRoles, platformRoles } from "@/drizzle/schema";
 import { createPlatformAudit, getPlatformUser } from "@/lib/admin";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { hashPassword } from "@/lib/auth";
 
 async function readSettings() {
   let [row] = await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);
@@ -33,7 +34,17 @@ export async function GET(req: NextRequest) {
     const user = await getPlatformUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    return NextResponse.json({ settings: await readSettings() });
+    const adminRows = await db.execute<{ id: number; email: string; name: string | null }>(sql`
+      SELECT u.id, u.email, u.name
+      FROM users u
+      JOIN user_platform_roles upr ON upr.user_id = u.id
+      GROUP BY u.id
+      ORDER BY u.id ASC
+    `);
+    return NextResponse.json({
+      settings: await readSettings(),
+      admins: adminRows.map((r) => ({ id: r.id, email: r.email, name: r.name })),
+    });
   } catch (err) {
     console.error("Get platform settings error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
@@ -72,6 +83,49 @@ export async function PUT(req: NextRequest) {
 
     await readSettings(); // makes sure the row exists
     await db.update(platformSettings).set(patch).where(eq(platformSettings.id, 1));
+
+    // Update the signed-in admin's password when requested.
+    if (body.adminPassword !== undefined && body.adminPassword !== null && String(body.adminPassword).trim()) {
+      const newPassword = String(body.adminPassword);
+      if (newPassword.length < 8) {
+        return NextResponse.json({ error: "adminPassword must be at least 8 characters" }, { status: 400 });
+      }
+      const hash = await hashPassword(newPassword);
+      await db.update(users).set({ password: hash, updatedAt: new Date() }).where(eq(users.id, user.id));
+      await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated admin password", "settings");
+    }
+
+    // Create a new platform administrator when requested.
+    if (body.newAdminEmail) {
+      const email = String(body.newAdminEmail).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return NextResponse.json({ error: "newAdminEmail is invalid" }, { status: 400 });
+      }
+      const password = body.newAdminPassword ? String(body.newAdminPassword) : "precious@23";
+      const hash = await hashPassword(password);
+      const [existing] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
+      let adminUser = existing;
+      if (!adminUser) {
+        [adminUser] = await db
+          .insert(users)
+          .values({ email, password: hash, name: body.newAdminName ? String(body.newAdminName) : "Admin", country: "MW", isInBusiness: false, twoFactorEnabled: false })
+          .returning();
+      } else {
+        await db.update(users).set({ password: hash }).where(eq(users.id, existing.id));
+      }
+      let role: typeof platformRoles.$inferSelect | undefined;
+      if (body.newAdminRoleId) {
+        const [r] = await db.select().from(platformRoles).where(eq(platformRoles.id, Number(body.newAdminRoleId))).limit(1);
+        role = r;
+      } else if (body.newAdminRoleName) {
+        const [r] = await db.select().from(platformRoles).where(eq(platformRoles.name, String(body.newAdminRoleName))).limit(1);
+        role = r;
+      }
+      if (role && adminUser) {
+        await db.insert(userPlatformRoles).values({ userId: adminUser.id, roleId: role.id }).onConflictDoNothing();
+      }
+      await createPlatformAudit(user.email ?? `user-${user.id}`, "Added administrator", `platform/${email}`);
+    }
 
     await createPlatformAudit(user.email ?? `user-${user.id}`, "Updated system settings", "settings");
 

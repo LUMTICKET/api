@@ -25,6 +25,7 @@ export async function GET(req: NextRequest) {
       id: role.id,
       name: role.name,
       scope: role.scope,
+      tabs: role.tabs ?? null,
       permissions: joins
         .filter((join) => join.roleId === role.id)
         .map((join) => allPermissions.find((p) => p.id === join.permissionId)?.key)
@@ -55,9 +56,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "scope must be platform, operator, or field" }, { status: 400 });
     }
 
+    const tabs = Array.isArray(body.tabs) ? body.tabs.map(String) : null;
     const [created] = await db
       .insert(platformRoles)
-      .values({ name: String(body.name), scope })
+      .values({ name: String(body.name), scope, tabs })
       .returning();
 
     // Optionally attach permissions on create.
@@ -98,6 +100,7 @@ export async function PUT(req: NextRequest) {
 
     const keys = body.permissions.map(String);
     const perms = await db.select().from(permissions);
+    const tabs = body.tabs !== undefined ? (Array.isArray(body.tabs) ? body.tabs.map(String) : null) : undefined;
 
     await db.transaction(async (tx) => {
       await tx.delete(platformRolePermissions).where(eq(platformRolePermissions.roleId, role.id));
@@ -105,6 +108,9 @@ export async function PUT(req: NextRequest) {
         .filter((p) => keys.includes(p.key))
         .map((p) => ({ roleId: role.id, permissionId: p.id }));
       if (values.length) await tx.insert(platformRolePermissions).values(values);
+      if (tabs !== undefined) {
+        await tx.update(platformRoles).set({ tabs }).where(eq(platformRoles.id, role.id));
+      }
     });
 
     await createPlatformAudit(
@@ -113,7 +119,7 @@ export async function PUT(req: NextRequest) {
       `role/${role.name}`
     );
 
-    return NextResponse.json({ id: role.id, name: role.name, scope: role.scope, permissions: keys });
+    return NextResponse.json({ id: role.id, name: role.name, scope: role.scope, tabs: tabs === undefined ? role.tabs : tabs, permissions: keys });
   } catch (err) {
     console.error("Update role permissions error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

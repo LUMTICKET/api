@@ -1032,6 +1032,8 @@ export const platformRoles = pgTable("platform_roles", {
     .notNull()
     .default("platform")
     .$type<"platform" | "operator" | "field">(),
+  /** Sidebar tabs this role may open. Null/empty means all tabs. */
+  tabs: jsonb("tabs").$type<string[]>(),
   createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
 });
 
