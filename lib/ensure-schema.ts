@@ -318,6 +318,196 @@ async function runEnsure() {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcel_events_parcel_idx" ON "parcel_events" ("parcel_id", "occurred_at")`);
 
+  // Flight operations (mirrors migration 0018). Payment rules match parcel services.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "airports" (
+      "code" varchar(3) PRIMARY KEY,
+      "icao" varchar(4),
+      "name" varchar(255) NOT NULL,
+      "city" varchar(120) NOT NULL,
+      "country" varchar(120) NOT NULL,
+      "timezone" varchar(64) NOT NULL,
+      "terminals" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "is_active" boolean DEFAULT true NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`
+    INSERT INTO "airports" ("code", "icao", "name", "city", "country", "timezone", "terminals") VALUES
+      ('LLW', 'FWKI', 'Kamuzu International Airport', 'Lilongwe', 'Malawi', 'Africa/Blantyre', '["International","Domestic"]'::jsonb),
+      ('BLZ', 'FWCL', 'Chileka International Airport', 'Blantyre', 'Malawi', 'Africa/Blantyre', '["International","Domestic"]'::jsonb),
+      ('MZU', 'FWMZ', 'Mzuzu Airport', 'Mzuzu', 'Malawi', 'Africa/Blantyre', '["Domestic"]'::jsonb),
+      ('JNB', 'FAOR', 'O. R. Tambo International Airport', 'Johannesburg', 'South Africa', 'Africa/Johannesburg', '["International","Domestic"]'::jsonb),
+      ('CPT', 'FACT', 'Cape Town International Airport', 'Cape Town', 'South Africa', 'Africa/Johannesburg', '["International","Domestic"]'::jsonb),
+      ('NBO', 'HKJK', 'Jomo Kenyatta International Airport', 'Nairobi', 'Kenya', 'Africa/Nairobi', '["International","Domestic"]'::jsonb),
+      ('DAR', 'HTDA', 'Julius Nyerere International Airport', 'Dar es Salaam', 'Tanzania', 'Africa/Dar_es_Salaam', '["International","Domestic"]'::jsonb),
+      ('LUN', 'FLKK', 'Kenneth Kaunda International Airport', 'Lusaka', 'Zambia', 'Africa/Lusaka', '["International","Domestic"]'::jsonb),
+      ('HRE', 'FVHA', 'Robert Gabriel Mugabe International Airport', 'Harare', 'Zimbabwe', 'Africa/Harare', '["International"]'::jsonb),
+      ('EBB', 'HUEN', 'Entebbe International Airport', 'Entebbe', 'Uganda', 'Africa/Kampala', '["International"]'::jsonb),
+      ('ADD', 'HAAB', 'Addis Ababa Bole International Airport', 'Addis Ababa', 'Ethiopia', 'Africa/Addis_Ababa', '["International"]'::jsonb),
+      ('DXB', 'OMDB', 'Dubai International Airport', 'Dubai', 'United Arab Emirates', 'Asia/Dubai', '["International"]'::jsonb)
+    ON CONFLICT ("code") DO NOTHING
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_aircraft" (
+      "id" serial PRIMARY KEY,
+      "business_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "registration" varchar(30) NOT NULL,
+      "model" varchar(100),
+      "display_name" varchar(160),
+      "status" varchar(20) DEFAULT 'active' NOT NULL,
+      "seats" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "seats_version" integer DEFAULT 1 NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "flight_aircraft_profile_registration_idx" ON "flight_aircraft" ("business_profile_id", "registration")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_aircraft_profile_idx" ON "flight_aircraft" ("business_profile_id")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_routes" (
+      "id" serial PRIMARY KEY,
+      "business_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "route_code" varchar(30),
+      "origin_code" varchar(3) NOT NULL REFERENCES "airports"("code") ON DELETE RESTRICT,
+      "destination_code" varchar(3) NOT NULL REFERENCES "airports"("code") ON DELETE RESTRICT,
+      "duration_minutes" integer NOT NULL,
+      "description" text,
+      "is_active" boolean DEFAULT true NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_routes_profile_idx" ON "flight_routes" ("business_profile_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_routes_airports_idx" ON "flight_routes" ("origin_code", "destination_code")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_instances" (
+      "id" serial PRIMARY KEY,
+      "business_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "flight_number" varchar(20) NOT NULL,
+      "route_id" integer NOT NULL REFERENCES "flight_routes"("id") ON DELETE RESTRICT,
+      "aircraft_id" integer REFERENCES "flight_aircraft"("id") ON DELETE SET NULL,
+      "origin_code" varchar(3) NOT NULL REFERENCES "airports"("code") ON DELETE RESTRICT,
+      "destination_code" varchar(3) NOT NULL REFERENCES "airports"("code") ON DELETE RESTRICT,
+      "departure_at" timestamptz NOT NULL,
+      "arrival_at" timestamptz NOT NULL,
+      "booking_opens_at" timestamptz,
+      "booking_closes_at" timestamptz,
+      "checkin_opens_at" timestamptz,
+      "checkin_closes_at" timestamptz,
+      "boarding_opens_at" timestamptz,
+      "boarding_closes_at" timestamptz,
+      "status" varchar(30) DEFAULT 'draft' NOT NULL,
+      "operation_status" varchar(20) DEFAULT 'scheduled' NOT NULL,
+      "delay_minutes" integer DEFAULT 0 NOT NULL,
+      "disruption_reason" text,
+      "image" text,
+      "tags" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "publishing_payment_id" integer REFERENCES "payments"("id") ON DELETE SET NULL,
+      "published_at" timestamp,
+      "paused_at" timestamp,
+      "archived_at" timestamp,
+      "cancelled_at" timestamptz,
+      "rejected_reason" text,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "flight_instances_publishing_payment_idx" ON "flight_instances" ("publishing_payment_id")`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "flight_instances_number_departure_idx" ON "flight_instances" ("business_profile_id", "flight_number", "departure_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_instances_profile_status_idx" ON "flight_instances" ("business_profile_id", "status", "departure_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_instances_search_idx" ON "flight_instances" ("origin_code", "destination_code", "departure_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_instances_public_idx" ON "flight_instances" ("status", "operation_status", "departure_at")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_fares" (
+      "id" serial PRIMARY KEY,
+      "flight_id" integer NOT NULL REFERENCES "flight_instances"("id") ON DELETE CASCADE,
+      "cabin_class" varchar(30) NOT NULL,
+      "fare_name" varchar(100) NOT NULL,
+      "fare_basis" varchar(30) NOT NULL,
+      "price" integer NOT NULL,
+      "currency" varchar(3) DEFAULT 'MWK' NOT NULL,
+      "seats_allocated" integer NOT NULL,
+      "checked_baggage_kg" integer DEFAULT 0 NOT NULL,
+      "cabin_baggage_kg" integer DEFAULT 7 NOT NULL,
+      "refundable" boolean DEFAULT false NOT NULL,
+      "changeable" boolean DEFAULT false NOT NULL,
+      "change_fee" integer DEFAULT 0 NOT NULL,
+      "seat_selection" boolean DEFAULT true NOT NULL,
+      "sales_open_at" timestamptz,
+      "sales_close_at" timestamptz,
+      "max_passengers_per_booking" integer DEFAULT 9 NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_fares_flight_idx" ON "flight_fares" ("flight_id")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_bookings" (
+      "id" serial PRIMARY KEY,
+      "business_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "flight_id" integer NOT NULL REFERENCES "flight_instances"("id") ON DELETE RESTRICT,
+      "fare_id" integer REFERENCES "flight_fares"("id") ON DELETE SET NULL,
+      "reference" varchar(64) NOT NULL UNIQUE,
+      "payment_id" integer REFERENCES "payments"("id") ON DELETE SET NULL,
+      "cabin_class" varchar(30) NOT NULL,
+      "contact_name" varchar(255) NOT NULL,
+      "contact_email" varchar(255),
+      "contact_phone" varchar(50),
+      "passenger_count" integer DEFAULT 1 NOT NULL,
+      "total_amount" integer DEFAULT 0 NOT NULL,
+      "currency" varchar(3) DEFAULT 'MWK' NOT NULL,
+      "commission_rate" numeric(5,2),
+      "commission_amount" integer DEFAULT 0 NOT NULL,
+      "status" varchar(20) DEFAULT 'confirmed' NOT NULL,
+      "created_by_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "booked_at" timestamptz DEFAULT now() NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "flight_bookings_payment_idx" ON "flight_bookings" ("payment_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_bookings_flight_idx" ON "flight_bookings" ("flight_id", "status")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_bookings_profile_idx" ON "flight_bookings" ("business_profile_id", "status", "created_at")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_passengers" (
+      "id" serial PRIMARY KEY,
+      "booking_id" integer NOT NULL REFERENCES "flight_bookings"("id") ON DELETE CASCADE,
+      "flight_id" integer NOT NULL REFERENCES "flight_instances"("id") ON DELETE RESTRICT,
+      "name" varchar(255) NOT NULL,
+      "passenger_type" varchar(10) DEFAULT 'adult' NOT NULL,
+      "document_type" varchar(30),
+      "document_number" varchar(60),
+      "seat_number" varchar(10),
+      "ticket_number" varchar(64) NOT NULL UNIQUE,
+      "boarding_token" varchar(64) NOT NULL UNIQUE,
+      "status" varchar(20) DEFAULT 'booked' NOT NULL,
+      "checked_in_at" timestamptz,
+      "checked_in_by_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "boarded_at" timestamptz,
+      "boarded_by_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "flight_passengers_seat_idx" ON "flight_passengers" ("flight_id", "seat_number") WHERE "seat_number" IS NOT NULL`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_passengers_flight_idx" ON "flight_passengers" ("flight_id", "status")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_passengers_booking_idx" ON "flight_passengers" ("booking_id")`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "flight_boarding_scans" (
+      "id" serial PRIMARY KEY,
+      "flight_id" integer NOT NULL REFERENCES "flight_instances"("id") ON DELETE CASCADE,
+      "passenger_id" integer REFERENCES "flight_passengers"("id") ON DELETE SET NULL,
+      "token" varchar(255),
+      "result" varchar(30) NOT NULL,
+      "staff_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "device" varchar(100),
+      "scanned_at" timestamptz DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "flight_boarding_scans_flight_idx" ON "flight_boarding_scans" ("flight_id", "scanned_at")`);
+
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "scan_events" (
       "id" serial PRIMARY KEY,

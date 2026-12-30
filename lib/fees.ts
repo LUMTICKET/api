@@ -23,6 +23,16 @@ export function platformParcelCommissionPercent(): number {
   return envNumber("PLATFORM_PARCEL_COMMISSION_PERCENT", 12, 0, 100);
 }
 
+/**
+ * Default commission on a flight booking the operator collected into its own merchant account.
+ * The operator keeps the fare and pays this commission to Lumticket on its system settlement
+ * invoice. A rate set on the business profile still wins. Set PLATFORM_FLIGHT_COMMISSION_PERCENT
+ * to change the default.
+ */
+export function platformFlightCommissionPercent(): number {
+  return envNumber("PLATFORM_FLIGHT_COMMISSION_PERCENT", 12, 0, 100);
+}
+
 // ---- Platform commission on ticket sales -------------------------------------------------------
 //
 // Every ticket purchase is collected in full into Lumticket's PayChangu account. The commission below is

@@ -657,7 +657,7 @@ export const bookings = pgTable("bookings", {
     .references(() => users.id, { onDelete: "cascade" }),
   kind: varchar("kind", { length: 20 })
     .notNull()
-    .$type<"bus" | "event" | "parcel">(),
+    .$type<"bus" | "event" | "parcel" | "flight">(),
   reference: varchar("reference", { length: 64 }).notNull().unique(),
   title: text("title").notNull(),
   detail: text("detail"),
@@ -924,6 +924,317 @@ export const parcelEvents = pgTable(
 
 export type ParcelService = typeof parcelServices.$inferSelect;
 export type ParcelServiceInsert = typeof parcelServices.$inferInsert;
+
+/* ── Flight operations (Phase 2): airports, aircraft, routes, dated flights, fares, bookings, check-in, boarding ── */
+export type FlightListingStatus =
+  | "draft"
+  | "pending_payment"
+  | "ready_to_publish"
+  | "published"
+  | "paused"
+  | "rejected"
+  | "expired"
+  | "archived";
+export type FlightOperationStatus =
+  | "scheduled"
+  | "delayed"
+  | "cancelled"
+  | "boarding"
+  | "departed"
+  | "arrived"
+  | "completed";
+export type FlightCabinClass = "economy" | "premium_economy" | "business" | "first";
+export type FlightSeatJson = {
+  seatNumber: string;
+  row: number;
+  column: string;
+  cabinClass: FlightCabinClass;
+  position?: "window" | "middle" | "aisle" | "none";
+  exitRow?: boolean;
+  extraLegroom?: boolean;
+};
+export type FlightBookingStatus = "confirmed" | "cancelled" | "refunded" | "completed";
+export type FlightPassengerStatus = "booked" | "checked_in" | "boarded" | "cancelled" | "refunded";
+
+/** Managed airport directory (admin-seeded, IANA timezone per airport). */
+export const airports = pgTable("airports", {
+  code: varchar("code", { length: 3 }).primaryKey(),
+  icao: varchar("icao", { length: 4 }),
+  name: varchar("name", { length: 255 }).notNull(),
+  city: varchar("city", { length: 120 }).notNull(),
+  country: varchar("country", { length: 120 }).notNull(),
+  timezone: varchar("timezone", { length: 64 }).notNull(),
+  terminals: jsonb("terminals").$type<string[]>().notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
+/** An operator's aircraft with its versioned seat map. Capacity is derived from these seats. */
+export const flightAircraft = pgTable(
+  "flight_aircraft",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    registration: varchar("registration", { length: 30 }).notNull(),
+    model: varchar("model", { length: 100 }),
+    displayName: varchar("display_name", { length: 160 }),
+    status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "inactive">(),
+    seats: jsonb("seats").$type<FlightSeatJson[]>().notNull().default([]),
+    seatsVersion: integer("seats_version").notNull().default(1),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("flight_aircraft_profile_registration_idx").on(table.businessProfileId, table.registration),
+    index("flight_aircraft_profile_idx").on(table.businessProfileId),
+    check("flight_aircraft_status_check", sql`${table.status} IN ('active', 'inactive')`),
+    check("flight_aircraft_seats_version_check", sql`${table.seatsVersion} >= 1`),
+  ],
+);
+
+/** Reusable direct route between two airports. */
+export const flightRoutes = pgTable(
+  "flight_routes",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    routeCode: varchar("route_code", { length: 30 }),
+    originCode: varchar("origin_code", { length: 3 })
+      .notNull()
+      .references(() => airports.code, { onDelete: "restrict" }),
+    destinationCode: varchar("destination_code", { length: 3 })
+      .notNull()
+      .references(() => airports.code, { onDelete: "restrict" }),
+    durationMinutes: integer("duration_minutes").notNull(),
+    description: text("description"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("flight_routes_profile_idx").on(table.businessProfileId),
+    index("flight_routes_airports_idx").on(table.originCode, table.destinationCode),
+    check("flight_routes_airports_differ_check", sql`${table.originCode} <> ${table.destinationCode}`),
+    check("flight_routes_duration_check", sql`${table.durationMinutes} > 0`),
+  ],
+);
+
+/** One dated flight operation. Listing status controls publication; operation status controls the flight lifecycle. */
+export const flightInstances = pgTable(
+  "flight_instances",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    flightNumber: varchar("flight_number", { length: 20 }).notNull(),
+    routeId: integer("route_id")
+      .notNull()
+      .references(() => flightRoutes.id, { onDelete: "restrict" }),
+    aircraftId: integer("aircraft_id").references(() => flightAircraft.id, { onDelete: "set null" }),
+    originCode: varchar("origin_code", { length: 3 })
+      .notNull()
+      .references(() => airports.code, { onDelete: "restrict" }),
+    destinationCode: varchar("destination_code", { length: 3 })
+      .notNull()
+      .references(() => airports.code, { onDelete: "restrict" }),
+    departureAt: timestamp("departure_at", { mode: "date", withTimezone: true }).notNull(),
+    arrivalAt: timestamp("arrival_at", { mode: "date", withTimezone: true }).notNull(),
+    bookingOpensAt: timestamp("booking_opens_at", { mode: "date", withTimezone: true }),
+    bookingClosesAt: timestamp("booking_closes_at", { mode: "date", withTimezone: true }),
+    checkinOpensAt: timestamp("checkin_opens_at", { mode: "date", withTimezone: true }),
+    checkinClosesAt: timestamp("checkin_closes_at", { mode: "date", withTimezone: true }),
+    boardingOpensAt: timestamp("boarding_opens_at", { mode: "date", withTimezone: true }),
+    boardingClosesAt: timestamp("boarding_closes_at", { mode: "date", withTimezone: true }),
+    status: varchar("status", { length: 30 })
+      .notNull()
+      .default("draft")
+      .$type<FlightListingStatus>(),
+    operationStatus: varchar("operation_status", { length: 20 })
+      .notNull()
+      .default("scheduled")
+      .$type<FlightOperationStatus>(),
+    delayMinutes: integer("delay_minutes").notNull().default(0),
+    disruptionReason: text("disruption_reason"),
+    image: text("image"),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    publishingPaymentId: integer("publishing_payment_id").references(() => payments.id, { onDelete: "set null" }),
+    publishedAt: timestamp("published_at", { mode: "date" }),
+    pausedAt: timestamp("paused_at", { mode: "date" }),
+    archivedAt: timestamp("archived_at", { mode: "date" }),
+    cancelledAt: timestamp("cancelled_at", { mode: "date", withTimezone: true }),
+    rejectedReason: text("rejected_reason"),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("flight_instances_publishing_payment_idx").on(table.publishingPaymentId),
+    uniqueIndex("flight_instances_number_departure_idx").on(table.businessProfileId, table.flightNumber, table.departureAt),
+    index("flight_instances_profile_status_idx").on(table.businessProfileId, table.status, table.departureAt),
+    index("flight_instances_search_idx").on(table.originCode, table.destinationCode, table.departureAt),
+    index("flight_instances_public_idx").on(table.status, table.operationStatus, table.departureAt),
+    check(
+      "flight_instances_status_check",
+      sql`${table.status} IN ('draft', 'pending_payment', 'ready_to_publish', 'published', 'paused', 'rejected', 'expired', 'archived')`,
+    ),
+    check(
+      "flight_instances_operation_status_check",
+      sql`${table.operationStatus} IN ('scheduled', 'delayed', 'cancelled', 'boarding', 'departed', 'arrived', 'completed')`,
+    ),
+    check("flight_instances_arrival_check", sql`${table.arrivalAt} > ${table.departureAt}`),
+    check("flight_instances_delay_check", sql`${table.delayMinutes} >= 0`),
+  ],
+);
+
+/** Cabin fare product for one flight. Price and inventory are server-authoritative. */
+export const flightFares = pgTable(
+  "flight_fares",
+  {
+    id: serial("id").primaryKey(),
+    flightId: integer("flight_id")
+      .notNull()
+      .references(() => flightInstances.id, { onDelete: "cascade" }),
+    cabinClass: varchar("cabin_class", { length: 30 }).notNull().$type<FlightCabinClass>(),
+    fareName: varchar("fare_name", { length: 100 }).notNull(),
+    fareBasis: varchar("fare_basis", { length: 30 }).notNull(),
+    price: integer("price").notNull(),
+    currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+    seatsAllocated: integer("seats_allocated").notNull(),
+    checkedBaggageKg: integer("checked_baggage_kg").notNull().default(0),
+    cabinBaggageKg: integer("cabin_baggage_kg").notNull().default(7),
+    refundable: boolean("refundable").notNull().default(false),
+    changeable: boolean("changeable").notNull().default(false),
+    changeFee: integer("change_fee").notNull().default(0),
+    seatSelection: boolean("seat_selection").notNull().default(true),
+    salesOpenAt: timestamp("sales_open_at", { mode: "date", withTimezone: true }),
+    salesCloseAt: timestamp("sales_close_at", { mode: "date", withTimezone: true }),
+    maxPassengersPerBooking: integer("max_passengers_per_booking").notNull().default(9),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("flight_fares_flight_idx").on(table.flightId),
+    check("flight_fares_price_check", sql`${table.price} > 0`),
+    check("flight_fares_seats_check", sql`${table.seatsAllocated} > 0`),
+    check("flight_fares_currency_check", sql`${table.currency} = 'MWK'`),
+    check("flight_fares_passengers_check", sql`${table.maxPassengersPerBooking} >= 1 AND ${table.maxPassengersPerBooking} <= 20`),
+    check("flight_fares_baggage_check", sql`${table.checkedBaggageKg} >= 0 AND ${table.cabinBaggageKg} >= 0 AND ${table.changeFee} >= 0`),
+    check(
+      "flight_fares_cabin_check",
+      sql`${table.cabinClass} IN ('economy', 'premium_economy', 'business', 'first')`,
+    ),
+  ],
+);
+
+/** A paid customer booking for one flight and one fare (one payment-level commission event). */
+export const flightBookings = pgTable(
+  "flight_bookings",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    flightId: integer("flight_id")
+      .notNull()
+      .references(() => flightInstances.id, { onDelete: "restrict" }),
+    fareId: integer("fare_id").references(() => flightFares.id, { onDelete: "set null" }),
+    reference: varchar("reference", { length: 64 }).notNull().unique(),
+    paymentId: integer("payment_id").references(() => payments.id, { onDelete: "set null" }),
+    cabinClass: varchar("cabin_class", { length: 30 }).notNull().$type<FlightCabinClass>(),
+    contactName: varchar("contact_name", { length: 255 }).notNull(),
+    contactEmail: varchar("contact_email", { length: 255 }),
+    contactPhone: varchar("contact_phone", { length: 50 }),
+    passengerCount: integer("passenger_count").notNull().default(1),
+    totalAmount: integer("total_amount").notNull().default(0),
+    currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+    commissionRate: numeric("commission_rate", { precision: 5, scale: 2 }),
+    commissionAmount: integer("commission_amount").notNull().default(0),
+    status: varchar("status", { length: 20 }).notNull().default("confirmed").$type<FlightBookingStatus>(),
+    createdByUserId: integer("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    bookedAt: timestamp("booked_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("flight_bookings_payment_idx").on(table.paymentId),
+    index("flight_bookings_flight_idx").on(table.flightId, table.status),
+    index("flight_bookings_profile_idx").on(table.businessProfileId, table.status, table.createdAt),
+    check("flight_bookings_status_check", sql`${table.status} IN ('confirmed', 'cancelled', 'refunded', 'completed')`),
+    check("flight_bookings_amount_check", sql`${table.totalAmount} >= 0`),
+    check("flight_bookings_passengers_check", sql`${table.passengerCount} >= 1`),
+  ],
+);
+
+/** Individual traveller on a flight booking, with e-ticket number, seat and boarding token. */
+export const flightPassengers = pgTable(
+  "flight_passengers",
+  {
+    id: serial("id").primaryKey(),
+    bookingId: integer("booking_id")
+      .notNull()
+      .references(() => flightBookings.id, { onDelete: "cascade" }),
+    flightId: integer("flight_id")
+      .notNull()
+      .references(() => flightInstances.id, { onDelete: "restrict" }),
+    name: varchar("name", { length: 255 }).notNull(),
+    passengerType: varchar("passenger_type", { length: 10 }).notNull().default("adult").$type<"adult" | "child" | "infant">(),
+    documentType: varchar("document_type", { length: 30 }),
+    documentNumber: varchar("document_number", { length: 60 }),
+    seatNumber: varchar("seat_number", { length: 10 }),
+    ticketNumber: varchar("ticket_number", { length: 64 }).notNull().unique(),
+    boardingToken: varchar("boarding_token", { length: 64 }).notNull().unique(),
+    status: varchar("status", { length: 20 }).notNull().default("booked").$type<FlightPassengerStatus>(),
+    checkedInAt: timestamp("checked_in_at", { mode: "date", withTimezone: true }),
+    checkedInByUserId: integer("checked_in_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    boardedAt: timestamp("boarded_at", { mode: "date", withTimezone: true }),
+    boardedByUserId: integer("boarded_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("flight_passengers_seat_idx")
+      .on(table.flightId, table.seatNumber)
+      .where(sql`${table.seatNumber} IS NOT NULL`),
+    index("flight_passengers_flight_idx").on(table.flightId, table.status),
+    index("flight_passengers_booking_idx").on(table.bookingId),
+    check(
+      "flight_passengers_status_check",
+      sql`${table.status} IN ('booked', 'checked_in', 'boarded', 'cancelled', 'refunded')`,
+    ),
+    check("flight_passengers_type_check", sql`${table.passengerType} IN ('adult', 'child', 'infant')`),
+  ],
+);
+
+/** Immutable gate scan log: every attempt, valid or not. */
+export const flightBoardingScans = pgTable(
+  "flight_boarding_scans",
+  {
+    id: serial("id").primaryKey(),
+    flightId: integer("flight_id")
+      .notNull()
+      .references(() => flightInstances.id, { onDelete: "cascade" }),
+    passengerId: integer("passenger_id").references(() => flightPassengers.id, { onDelete: "set null" }),
+    token: varchar("token", { length: 255 }),
+    result: varchar("result", { length: 30 }).notNull(),
+    staffUserId: integer("staff_user_id").references(() => users.id, { onDelete: "set null" }),
+    device: varchar("device", { length: 100 }),
+    scannedAt: timestamp("scanned_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("flight_boarding_scans_flight_idx").on(table.flightId, table.scannedAt)],
+);
+
+export type Airport = typeof airports.$inferSelect;
+export type FlightAircraftRow = typeof flightAircraft.$inferSelect;
+export type FlightRouteRow = typeof flightRoutes.$inferSelect;
+export type FlightInstance = typeof flightInstances.$inferSelect;
+export type FlightFare = typeof flightFares.$inferSelect;
+export type FlightBooking = typeof flightBookings.$inferSelect;
+export type FlightPassenger = typeof flightPassengers.$inferSelect;
 
 /* ── §3 Bus operator operations ── */
 export const vehicles = pgTable("vehicles", {

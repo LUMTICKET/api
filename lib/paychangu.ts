@@ -654,6 +654,23 @@ export async function settlePaychanguPayment(paymentId: number): Promise<void> {
     return;
   }
 
+  // A flight booking paid into the operator's merchant account: create the booking and e-tickets,
+  // then put the platform commission on the operator's settlement invoice.
+  try {
+    const { isFlightBookingPayment, fulfilFlightBooking } = await import("@/lib/flights");
+    if (isFlightBookingPayment(paymentMeta)) {
+      const result = await fulfilFlightBooking(payment.id);
+      if (result.booking && paymentMeta.collection === "business") {
+        const { recordCommissionForPayment } = await import("@/lib/commission");
+        await recordCommissionForPayment(payment.id);
+      }
+      return;
+    }
+  } catch (err) {
+    console.error("Flight booking fulfilment error:", err);
+    return;
+  }
+
   // A parcel shipment paid into the courier's merchant account: create the shipment,
   // then put the platform commission on the courier's settlement invoice.
   try {
