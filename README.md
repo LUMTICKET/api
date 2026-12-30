@@ -1245,6 +1245,82 @@ Audit records include the actor, business profile, affected resource, action, de
 | `500` | Unexpected server or database error |
 | `502` | The two-factor email could not be delivered (production) |
 
+## Parcel logistics
+
+The courier business type (`parcel-operator`) now has a complete parcel vertical: courier service
+listings, publishing-fee gate, public discovery and quotes, customer shipment checkout, operator
+delivery workflow, public tracking, and commission on settlement.
+
+### Database migration
+
+`drizzle/migrations/0017_parcel_services.sql` adds `parcel_services` and extends `parcels` and
+`parcel_events`. Apply it to an existing database with:
+
+```bash
+psql "$DATABASE_URL" -f drizzle/migrations/0017_parcel_services.sql
+```
+
+`npm run db:push` also applies the same schema from `drizzle/schema.ts`; these operations are
+also idempotently ensured at request time by `lib/ensure-schema.ts`.
+
+### Operator endpoints (Bearer: owner, admin or authorised parcel team member)
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/api/parcel-services` | List owned services (optional `?status=`) / create a private draft |
+| `GET` `PUT` `DELETE` | `/api/parcel-services/:id` | Read with readiness + payment history / edit / archive safely |
+| `POST` | `/api/parcel-services/:id/publishing-payment` | Start the platform publishing-fee push payment |
+| `GET` | `/api/parcel-services/:id/publishing-payment?paymentId=` | Poll a listing publishing payment |
+| `POST` | `/api/parcel-services/:id/publish` | Verify and atomically claim the payment; publish once |
+| `POST` | `/api/parcel-services/:id/pause` / `resume` | Pause, or resume after re-checking eligibility and the original payment |
+| `GET` | `/api/parcel-services/:id/image` | Service image (private for drafts, public for live listings) |
+| `GET` `POST` | `/api/parcels` | Parcel queue / register a shipment against a published service |
+| `POST` | `/api/parcels/:reference/status` | Move a shipment through the delivery workflow |
+| `POST` | `/api/parcels/:reference/assign` | Assign or change the rider |
+
+### Public customer endpoints
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/catalog/parcel-services?origin=&destination=&category=&q=` | Published courier services only |
+| `GET` | `/api/catalog/parcel-services/:id` | One published service |
+| `POST` | `/api/catalog/parcel-services/:id/quote` | Server-calculated shipment price |
+| `POST` | `/api/checkout/parcels` | Start shipment payment into the operator's verified merchant account |
+| `GET` | `/api/checkout/parcels/:paymentId` | Poll payment; returns the shipment and tracking URL when verified |
+| `GET` | `/api/parcels/:reference/tracking` | Public tracking timeline (masked PII) |
+
+### Publishing gate and republish policy
+
+The publishing fee always comes from `publishingFeeMwk()` and is charged to Lumticket's platform
+merchant account with metadata `paymentType: "publishing-fee"`, `collection: "platform"`,
+`service: "parcel"`, `listingId` and `businessProfileId`. Publishing requires verified KYB, an
+active business, an active verified operator PayChangu merchant account, and a succeeded unused
+payment for this exact listing. The payment claim and status change run in one transaction, so one
+payment publishes one service and concurrent requests get `409`.
+
+Publishing fees are one-time. Editing non-material fields (description, contact, policies, capacity,
+image, tags) keeps a live listing live. Changing coverage, pricing, weights, delivery estimates,
+operating days, branches, pickup/local-delivery flags or the service name needs `republish: true`;
+the listing becomes hidden (`pending_payment`) and needs a fresh publishing fee. Archived services
+are never hard-deleted.
+
+### Delivery workflow and proof
+
+`registered → picked-up → in-transit → at-branch → out-for-delivery → delivered`, with
+`delivery-failed` (increments attempts), `cancelled`, and `returned` branches. Every change adds a
+`parcel_events` timeline row and an audit record. `out-for-delivery` needs a rider. `delivered`
+needs `receivedBy`, which is stored as proof of delivery.
+
+### Parcel money flow and commission
+
+Customer shipment payments go into the operator's own verified PayChangu merchant account
+(`collection: "business"`), never into Lumticket's platform account. When the payment is verified,
+`lib/paychangu.ts` creates exactly one shipment and `lib/commission.ts` adds the platform
+commission to the operator's settlement invoice. The default parcel commission is 12%
+(`PLATFORM_PARCEL_COMMISSION_PERCENT`); a business-specific `commissionRate` still wins. The
+existing commission-invoice payment flow is used to settle it. Publishing fees never create a
+shipment or commission charge.
+
 ## Validation
 
 Run the project checks before deployment:

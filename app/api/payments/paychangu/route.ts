@@ -175,10 +175,12 @@ export async function GET(req: NextRequest) {
       const paymentType =
         intent?.kind === "ticket-purchase" || metadata.paymentType === "ticket-purchase"
           ? "ticket-purchase"
-          : metadata.paymentType === "publishing-fee" || publishingPaymentIds.has(payment.id) ||
-              (!intent && payment.amount >= publishingFeeMwk())
-            ? "publishing-fee"
-            : "other";
+          : metadata.paymentType === "parcel-shipment" || intent?.kind === "parcel-shipment"
+            ? "parcel-shipment"
+            : metadata.paymentType === "publishing-fee" || publishingPaymentIds.has(payment.id) ||
+                (!intent && payment.amount >= publishingFeeMwk())
+              ? "publishing-fee"
+              : "other";
       return { ...payment, paymentType };
     }));
   } catch (error) {

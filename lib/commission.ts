@@ -24,6 +24,7 @@ import {
   commissionRatePercent,
   isEventTier,
   platformCommissionPercent,
+  platformParcelCommissionPercent,
   type EventTier,
 } from "@/lib/fees";
 import { readIntent } from "@/lib/purchase";
@@ -142,6 +143,8 @@ export async function recordCommissionForPayment(paymentId: number) {
   if (meta.paymentType === "commission-invoice" || meta.paymentType === "publishing-fee") return null;
 
   const intent = readIntent(payment.metadata);
+  const rawIntent = (meta.intent ?? {}) as Record<string, unknown>;
+  const parcelIntent = meta.paymentType === "parcel-shipment" || rawIntent.kind === "parcel-shipment";
   const [profile] = await db
     .select()
     .from(businessProfiles)
@@ -149,10 +152,12 @@ export async function recordCommissionForPayment(paymentId: number) {
     .limit(1);
   if (!profile) return null;
 
-  // A rate set on the business wins. Otherwise use the event tier, or the platform default.
+  // A rate set on the business wins. Otherwise use the parcel rate, event tier, or platform default.
   let rate = profile.commissionRate ? Number(profile.commissionRate) : null;
   let tier: EventTier | null = null;
-  if (rate === null && intent) {
+  if (rate === null && parcelIntent) {
+    rate = platformParcelCommissionPercent();
+  } else if (rate === null && intent) {
     const [event] = await db.select({ tier: events.tier }).from(events).where(eq(events.id, intent.eventId)).limit(1);
     tier = event && isEventTier(event.tier) ? event.tier : "standard";
     rate = commissionRatePercent(tier);
@@ -160,7 +165,11 @@ export async function recordCommissionForPayment(paymentId: number) {
   if (rate === null) rate = platformCommissionPercent();
 
   const amount = Math.min(payment.amount, Math.round((payment.amount * rate) / 100));
-  const description = intent ? `${intent.quantity} x ${intent.ticketName} - ${intent.eventTitle}` : "Ticket sale";
+  const description = parcelIntent
+    ? `Parcel shipment ${String(rawIntent.serviceName ?? "courier service")} - ${String((rawIntent.shipment && (rawIntent.shipment as Record<string, unknown>).origin) ?? "")} to ${String((rawIntent.shipment && (rawIntent.shipment as Record<string, unknown>).destination) ?? "")}`
+    : intent
+      ? `${intent.quantity} x ${intent.ticketName} - ${intent.eventTitle}`
+      : "Ticket sale";
 
   await db
     .insert(commissionCharges)

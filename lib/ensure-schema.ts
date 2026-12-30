@@ -229,6 +229,95 @@ async function runEnsure() {
     )
   `);
 
+  // Parcel courier services + shipment lifecycle (mirrors migration 0017).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "parcel_services" (
+      "id" serial PRIMARY KEY,
+      "business_profile_id" integer NOT NULL REFERENCES "business_profiles"("id") ON DELETE CASCADE,
+      "name" varchar(160) NOT NULL,
+      "description" text NOT NULL,
+      "origin_coverage" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "destination_coverage" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "accepted_parcel_categories" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "prohibited_items_policy" text NOT NULL,
+      "pricing_model" varchar(30) DEFAULT 'base_per_kg' NOT NULL,
+      "base_fee" integer DEFAULT 0 NOT NULL,
+      "per_kg_fee" integer DEFAULT 0 NOT NULL,
+      "per_km_fee" integer DEFAULT 0 NOT NULL,
+      "pickup_surcharge" integer DEFAULT 0 NOT NULL,
+      "handling_fee" integer DEFAULT 0 NOT NULL,
+      "insurance_rate_percent" numeric(5,2) DEFAULT '0' NOT NULL,
+      "currency" varchar(3) DEFAULT 'MWK' NOT NULL,
+      "minimum_weight_kg" numeric(8,2) NOT NULL,
+      "maximum_weight_kg" numeric(8,2) NOT NULL,
+      "expected_delivery_min_days" integer NOT NULL,
+      "expected_delivery_max_days" integer NOT NULL,
+      "operating_days" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "branches" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "contact_name" varchar(160) NOT NULL,
+      "contact_phone" varchar(50) NOT NULL,
+      "cancellation_policy" text NOT NULL,
+      "failed_delivery_policy" text NOT NULL,
+      "refund_policy" text NOT NULL,
+      "max_length_cm" integer,
+      "max_width_cm" integer,
+      "max_height_cm" integer,
+      "declared_value_limit" integer,
+      "pickup_enabled" boolean DEFAULT false NOT NULL,
+      "local_delivery" boolean DEFAULT false NOT NULL,
+      "daily_capacity" integer,
+      "image" text,
+      "tags" jsonb DEFAULT '[]'::jsonb NOT NULL,
+      "status" varchar(30) DEFAULT 'draft' NOT NULL,
+      "publishing_payment_id" integer REFERENCES "payments"("id") ON DELETE SET NULL,
+      "published_at" timestamp,
+      "paused_at" timestamp,
+      "archived_at" timestamp,
+      "rejected_reason" text,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "parcel_services_publishing_payment_idx" ON "parcel_services" ("publishing_payment_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcel_services_profile_status_idx" ON "parcel_services" ("business_profile_id", "status", "created_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcel_services_public_idx" ON "parcel_services" ("status", "published_at")`);
+  await db.execute(sql`
+    ALTER TABLE "parcels"
+      ADD COLUMN IF NOT EXISTS "service_id" integer REFERENCES "parcel_services"("id") ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS "sender_phone" varchar(50),
+      ADD COLUMN IF NOT EXISTS "sender_email" varchar(255),
+      ADD COLUMN IF NOT EXISTS "recipient_phone" varchar(50),
+      ADD COLUMN IF NOT EXISTS "recipient_email" varchar(255),
+      ADD COLUMN IF NOT EXISTS "pickup_address" text,
+      ADD COLUMN IF NOT EXISTS "delivery_address" text,
+      ADD COLUMN IF NOT EXISTS "category" varchar(50),
+      ADD COLUMN IF NOT EXISTS "item_description" text,
+      ADD COLUMN IF NOT EXISTS "declared_value" integer DEFAULT 0 NOT NULL,
+      ADD COLUMN IF NOT EXISTS "pricing_breakdown" jsonb,
+      ADD COLUMN IF NOT EXISTS "pickup_type" varchar(20) DEFAULT 'drop_off' NOT NULL,
+      ADD COLUMN IF NOT EXISTS "pickup_date" timestamptz,
+      ADD COLUMN IF NOT EXISTS "pickup_window" varchar(100),
+      ADD COLUMN IF NOT EXISTS "delivery_instructions" text,
+      ADD COLUMN IF NOT EXISTS "payment_id" integer REFERENCES "payments"("id") ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS "payment_status" varchar(20) DEFAULT 'unpaid' NOT NULL,
+      ADD COLUMN IF NOT EXISTS "commission_rate" numeric(5,2),
+      ADD COLUMN IF NOT EXISTS "commission_amount" integer DEFAULT 0 NOT NULL,
+      ADD COLUMN IF NOT EXISTS "delivery_attempts" integer DEFAULT 0 NOT NULL,
+      ADD COLUMN IF NOT EXISTS "proof_of_delivery" jsonb,
+      ADD COLUMN IF NOT EXISTS "delivered_at" timestamptz,
+      ADD COLUMN IF NOT EXISTS "cancelled_at" timestamptz,
+      ADD COLUMN IF NOT EXISTS "created_by_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "parcels_payment_idx" ON "parcels" ("payment_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcels_profile_status_idx" ON "parcels" ("business_profile_id", "status", "created_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcels_service_idx" ON "parcels" ("service_id")`);
+  await db.execute(sql`
+    ALTER TABLE "parcel_events"
+      ADD COLUMN IF NOT EXISTS "note" text,
+      ADD COLUMN IF NOT EXISTS "created_by_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "parcel_events_parcel_idx" ON "parcel_events" ("parcel_id", "occurred_at")`);
+
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "scan_events" (
       "id" serial PRIMARY KEY,

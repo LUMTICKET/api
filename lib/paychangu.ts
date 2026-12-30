@@ -654,6 +654,23 @@ export async function settlePaychanguPayment(paymentId: number): Promise<void> {
     return;
   }
 
+  // A parcel shipment paid into the courier's merchant account: create the shipment,
+  // then put the platform commission on the courier's settlement invoice.
+  try {
+    const { isParcelShipmentPayment, fulfilParcelShipment } = await import("@/lib/parcels");
+    if (isParcelShipmentPayment(paymentMeta)) {
+      const result = await fulfilParcelShipment(payment.id);
+      if (result.parcel && paymentMeta.collection === "business") {
+        const { recordCommissionForPayment } = await import("@/lib/commission");
+        await recordCommissionForPayment(payment.id);
+      }
+      return;
+    }
+  } catch (err) {
+    console.error("Parcel shipment fulfilment error:", err);
+    return;
+  }
+
   // Succeeded (now or earlier): make sure a ticket purchase has its booking.
   try {
     const result = await fulfilTicketPurchase(payment.id);

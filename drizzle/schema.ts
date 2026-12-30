@@ -1,8 +1,10 @@
 import {
- relations } from "drizzle-orm";
+  relations } from "drizzle-orm";
 import {
   pgTable,
   uniqueIndex,
+  index,
+  check,
   serial,
   varchar,
   timestamp,
@@ -15,6 +17,7 @@ import {
   unique,
   foreignKey,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /* ── Business types (reference/lookup table, seeded by default) ── */
 export const businessTypes = pgTable("business_types", {
@@ -717,41 +720,210 @@ export const busBookings = pgTable("bus_bookings", {
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });
 
-/* ── §2.3 Parcels + scan history ── */
-export const parcels = pgTable("parcels", {
-  id: serial("id").primaryKey(),
-  businessProfileId: integer("business_profile_id")
-    .notNull()
-    .references(() => businessProfiles.id, { onDelete: "cascade" }),
-  reference: varchar("reference", { length: 64 }).notNull().unique(),
-  senderName: varchar("sender_name", { length: 255 }).notNull(),
-  recipientName: varchar("recipient_name", { length: 255 }).notNull(),
-  origin: varchar("origin", { length: 255 }).notNull(),
-  destination: varchar("destination", { length: 255 }).notNull(),
-  weightKg: numeric("weight_kg", { precision: 6, scale: 2 }),
-  courierId: integer("courier_id"),
-  status: varchar("status", { length: 30 })
-    .notNull()
-    .default("registered")
-    .$type<"registered" | "in-transit" | "out-for-delivery" | "delivered" | "failed">(),
-  amount: integer("amount").notNull().default(0),
-  currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
-  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
-});
+/* ── Parcel courier services + shipments ── */
+export type ParcelServiceStatus =
+  | "draft"
+  | "pending_payment"
+  | "ready_to_publish"
+  | "published"
+  | "paused"
+  | "rejected"
+  | "expired"
+  | "archived";
+export type ParcelPricingModel = "base_per_kg" | "flat" | "distance";
+export type ParcelBranch = {
+  name: string;
+  address: string;
+  city?: string | null;
+  phone?: string | null;
+  hours?: string | null;
+};
+export type ParcelPricingBreakdown = {
+  base: number;
+  weight: number;
+  distance: number;
+  pickup: number;
+  handling: number;
+  insurance: number;
+  total: number;
+  currency: string;
+  billableWeightKg?: number;
+  distanceKm?: number;
+};
+export type ParcelProofOfDelivery = {
+  receivedBy?: string | null;
+  note?: string | null;
+  deliveredAt?: string | null;
+};
+export type ParcelShipmentStatus =
+  | "registered"
+  | "picked-up"
+  | "in-transit"
+  | "at-branch"
+  | "out-for-delivery"
+  | "delivered"
+  | "delivery-failed"
+  | "failed"
+  | "cancelled"
+  | "returned";
 
-export const parcelEvents = pgTable("parcel_events", {
-  id: serial("id").primaryKey(),
-  parcelId: integer("parcel_id")
-    .notNull()
-    .references(() => parcels.id, { onDelete: "cascade" }),
-  location: varchar("location", { length: 255 }),
-  status: varchar("status", { length: 30 })
-    .notNull()
-    .$type<"registered" | "in-transit" | "out-for-delivery" | "delivered" | "failed">(),
-  scannedBy: varchar("scanned_by", { length: 255 }),
-  occurredAt: timestamp("occurred_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
-});
+/** A courier service/listing. Drafts stay private until a platform publishing fee is claimed. */
+export const parcelServices = pgTable(
+  "parcel_services",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 160 }).notNull(),
+    description: text("description").notNull(),
+    originCoverage: jsonb("origin_coverage").$type<string[]>().notNull().default([]),
+    destinationCoverage: jsonb("destination_coverage").$type<string[]>().notNull().default([]),
+    acceptedParcelCategories: jsonb("accepted_parcel_categories").$type<string[]>().notNull().default([]),
+    prohibitedItemsPolicy: text("prohibited_items_policy").notNull(),
+    pricingModel: varchar("pricing_model", { length: 30 })
+      .notNull()
+      .default("base_per_kg")
+      .$type<ParcelPricingModel>(),
+    baseFee: integer("base_fee").notNull().default(0),
+    perKgFee: integer("per_kg_fee").notNull().default(0),
+    perKmFee: integer("per_km_fee").notNull().default(0),
+    pickupSurcharge: integer("pickup_surcharge").notNull().default(0),
+    handlingFee: integer("handling_fee").notNull().default(0),
+    insuranceRatePercent: numeric("insurance_rate_percent", { precision: 5, scale: 2 }).notNull().default("0"),
+    currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+    minimumWeightKg: numeric("minimum_weight_kg", { precision: 8, scale: 2 }).notNull(),
+    maximumWeightKg: numeric("maximum_weight_kg", { precision: 8, scale: 2 }).notNull(),
+    expectedDeliveryMinDays: integer("expected_delivery_min_days").notNull(),
+    expectedDeliveryMaxDays: integer("expected_delivery_max_days").notNull(),
+    operatingDays: jsonb("operating_days").$type<string[]>().notNull().default([]),
+    branches: jsonb("branches").$type<ParcelBranch[]>().notNull().default([]),
+    contactName: varchar("contact_name", { length: 160 }).notNull(),
+    contactPhone: varchar("contact_phone", { length: 50 }).notNull(),
+    cancellationPolicy: text("cancellation_policy").notNull(),
+    failedDeliveryPolicy: text("failed_delivery_policy").notNull(),
+    refundPolicy: text("refund_policy").notNull(),
+    maxLengthCm: integer("max_length_cm"),
+    maxWidthCm: integer("max_width_cm"),
+    maxHeightCm: integer("max_height_cm"),
+    declaredValueLimit: integer("declared_value_limit"),
+    pickupEnabled: boolean("pickup_enabled").notNull().default(false),
+    localDelivery: boolean("local_delivery").notNull().default(false),
+    dailyCapacity: integer("daily_capacity"),
+    image: text("image"),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    status: varchar("status", { length: 30 })
+      .notNull()
+      .default("draft")
+      .$type<ParcelServiceStatus>(),
+    publishingPaymentId: integer("publishing_payment_id").references(() => payments.id, { onDelete: "set null" }),
+    publishedAt: timestamp("published_at", { mode: "date" }),
+    pausedAt: timestamp("paused_at", { mode: "date" }),
+    archivedAt: timestamp("archived_at", { mode: "date" }),
+    rejectedReason: text("rejected_reason"),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("parcel_services_publishing_payment_idx").on(table.publishingPaymentId),
+    index("parcel_services_profile_status_idx").on(table.businessProfileId, table.status, table.createdAt),
+    index("parcel_services_public_idx").on(table.status, table.publishedAt),
+    check("parcel_services_status_check", sql`${table.status} IN ('draft', 'pending_payment', 'ready_to_publish', 'published', 'paused', 'rejected', 'expired', 'archived')`),
+    check("parcel_services_pricing_model_check", sql`${table.pricingModel} IN ('base_per_kg', 'flat', 'distance')`),
+    check("parcel_services_base_fee_check", sql`${table.baseFee} >= 0`),
+    check("parcel_services_per_kg_fee_check", sql`${table.perKgFee} >= 0`),
+    check("parcel_services_per_km_fee_check", sql`${table.perKmFee} >= 0`),
+    check("parcel_services_pickup_surcharge_check", sql`${table.pickupSurcharge} >= 0`),
+    check("parcel_services_handling_fee_check", sql`${table.handlingFee} >= 0`),
+    check("parcel_services_insurance_rate_check", sql`${table.insuranceRatePercent} >= 0 AND ${table.insuranceRatePercent} <= 100`),
+    check("parcel_services_weight_bounds_check", sql`${table.minimumWeightKg} > 0 AND ${table.minimumWeightKg} <= ${table.maximumWeightKg}`),
+    check("parcel_services_delivery_days_check", sql`${table.expectedDeliveryMinDays} >= 0 AND ${table.expectedDeliveryMinDays} <= ${table.expectedDeliveryMaxDays}`),
+    check(
+      "parcel_services_limits_check",
+      sql`(${table.maxLengthCm} IS NULL OR ${table.maxLengthCm} > 0) AND (${table.maxWidthCm} IS NULL OR ${table.maxWidthCm} > 0) AND (${table.maxHeightCm} IS NULL OR ${table.maxHeightCm} > 0) AND (${table.declaredValueLimit} IS NULL OR ${table.declaredValueLimit} >= 0) AND (${table.dailyCapacity} IS NULL OR ${table.dailyCapacity} > 0)`,
+    ),
+  ],
+);
+
+export const parcels = pgTable(
+  "parcels",
+  {
+    id: serial("id").primaryKey(),
+    businessProfileId: integer("business_profile_id")
+      .notNull()
+      .references(() => businessProfiles.id, { onDelete: "cascade" }),
+    serviceId: integer("service_id").references(() => parcelServices.id, { onDelete: "set null" }),
+    reference: varchar("reference", { length: 64 }).notNull().unique(),
+    senderName: varchar("sender_name", { length: 255 }).notNull(),
+    senderPhone: varchar("sender_phone", { length: 50 }),
+    senderEmail: varchar("sender_email", { length: 255 }),
+    recipientName: varchar("recipient_name", { length: 255 }).notNull(),
+    recipientPhone: varchar("recipient_phone", { length: 50 }),
+    recipientEmail: varchar("recipient_email", { length: 255 }),
+    origin: varchar("origin", { length: 255 }).notNull(),
+    destination: varchar("destination", { length: 255 }).notNull(),
+    pickupAddress: text("pickup_address"),
+    deliveryAddress: text("delivery_address"),
+    category: varchar("category", { length: 50 }),
+    itemDescription: text("item_description"),
+    declaredValue: integer("declared_value").notNull().default(0),
+    pricingBreakdown: jsonb("pricing_breakdown").$type<ParcelPricingBreakdown>(),
+    pickupType: varchar("pickup_type", { length: 20 }).notNull().default("drop_off").$type<"drop_off" | "pickup">(),
+    pickupDate: timestamp("pickup_date", { mode: "date", withTimezone: true }),
+    pickupWindow: varchar("pickup_window", { length: 100 }),
+    deliveryInstructions: text("delivery_instructions"),
+    weightKg: numeric("weight_kg", { precision: 6, scale: 2 }),
+    courierId: integer("courier_id"),
+    status: varchar("status", { length: 30 })
+      .notNull()
+      .default("registered")
+      .$type<ParcelShipmentStatus>(),
+    amount: integer("amount").notNull().default(0),
+    currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+    paymentId: integer("payment_id").references(() => payments.id, { onDelete: "set null" }),
+    paymentStatus: varchar("payment_status", { length: 20 })
+      .notNull()
+      .default("unpaid")
+      .$type<"unpaid" | "paid" | "refunded">(),
+    commissionRate: numeric("commission_rate", { precision: 5, scale: 2 }),
+    commissionAmount: integer("commission_amount").notNull().default(0),
+    deliveryAttempts: integer("delivery_attempts").notNull().default(0),
+    proofOfDelivery: jsonb("proof_of_delivery").$type<ParcelProofOfDelivery>(),
+    deliveredAt: timestamp("delivered_at", { mode: "date", withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { mode: "date", withTimezone: true }),
+    createdByUserId: integer("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("parcels_payment_idx").on(table.paymentId),
+    index("parcels_profile_status_idx").on(table.businessProfileId, table.status, table.createdAt),
+    index("parcels_service_idx").on(table.serviceId),
+    check("parcels_amount_non_negative_check", sql`${table.amount} >= 0`),
+    check("parcels_declared_value_non_negative_check", sql`${table.declaredValue} >= 0`),
+    check("parcels_delivery_attempts_non_negative_check", sql`${table.deliveryAttempts} >= 0`),
+  ],
+);
+
+export const parcelEvents = pgTable(
+  "parcel_events",
+  {
+    id: serial("id").primaryKey(),
+    parcelId: integer("parcel_id")
+      .notNull()
+      .references(() => parcels.id, { onDelete: "cascade" }),
+    location: varchar("location", { length: 255 }),
+    status: varchar("status", { length: 30 }).notNull().$type<ParcelShipmentStatus>(),
+    note: text("note"),
+    scannedBy: varchar("scanned_by", { length: 255 }),
+    createdByUserId: integer("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    occurredAt: timestamp("occurred_at", { mode: "date", withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("parcel_events_parcel_idx").on(table.parcelId, table.occurredAt)],
+);
+
+export type ParcelService = typeof parcelServices.$inferSelect;
+export type ParcelServiceInsert = typeof parcelServices.$inferInsert;
 
 /* ── §3 Bus operator operations ── */
 export const vehicles = pgTable("vehicles", {

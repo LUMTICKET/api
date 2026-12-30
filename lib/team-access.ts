@@ -69,9 +69,12 @@ const TABS: Record<string, { write?: string[]; read?: string[] }> = {
   maintenance: { write: ["maintenance"], read: ["fleet"] },
   analytics: { read: ["analytics"] },
   notifications: { write: ["notifications"] },
-  parcels: { write: ["parcels", "parcels/**"], read: ["couriers"] },
+  parcels: {
+    write: ["parcels", "parcels/**", "parcel-services", "parcel-services/**"],
+    read: ["couriers", "parcel-services", "parcel-services/**"],
+  },
   dispatch: { write: ["couriers", "assignments", "assignments/**", "drivers"] },
-  sell: { write: ["pos/**", "parcels"] },
+  sell: { write: ["pos/**", "parcels", "parcel-services", "parcel-services/**"] },
   transactions: { read: ["pos/**"] },
   reconciliation: { read: ["pos/**", "finance/reconciliation"] },
 };
