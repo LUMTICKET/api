@@ -27,6 +27,7 @@ import {
   type FlightSeatJson,
 } from "@/drizzle/schema";
 import { platformFlightCommissionPercent, publishingFeeMwk } from "@/lib/fees";
+import { heldFlightSeats } from "@/lib/flight-seats";
 import { validatePoster } from "@/lib/poster";
 import { merchantSettingsView } from "@/lib/merchant";
 
@@ -271,6 +272,7 @@ export function validateAircraftInput(raw: unknown, existing?: FlightAircraftRow
       ...(positionRaw ? { position: positionRaw as FlightSeatJson["position"] } : {}),
       ...(bool(rawSeat.exitRow, false) ? { exitRow: true } : {}),
       ...(bool(rawSeat.extraLegroom, false) ? { extraLegroom: true } : {}),
+      ...(bool(rawSeat.blocked, false) ? { blocked: true } : {}),
     };
   });
 
@@ -279,7 +281,8 @@ export function validateAircraftInput(raw: unknown, existing?: FlightAircraftRow
 
 export function toAircraftView(row: FlightAircraftRow, extra?: Record<string, unknown>) {
   const cabinCounts: Record<string, number> = {};
-  for (const seat of row.seats ?? []) cabinCounts[seat.cabinClass] = (cabinCounts[seat.cabinClass] ?? 0) + 1;
+  const sellable = (row.seats ?? []).filter((seat) => !seat.blocked);
+  for (const seat of sellable) cabinCounts[seat.cabinClass] = (cabinCounts[seat.cabinClass] ?? 0) + 1;
   return {
     id: row.id,
     businessProfileId: row.businessProfileId,
@@ -289,7 +292,7 @@ export function toAircraftView(row: FlightAircraftRow, extra?: Record<string, un
     status: row.status,
     seats: row.seats ?? [],
     seatsVersion: row.seatsVersion,
-    capacity: (row.seats ?? []).length,
+    capacity: sellable.length,
     cabinCounts,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -596,7 +599,9 @@ export function validateFlightInput(
  */
 export function validateFaresAgainstAircraft(fares: NormalizedFlightFare[], aircraft: FlightAircraftRow) {
   const cabinSeats: Record<string, number> = {};
-  for (const seat of aircraft.seats ?? []) cabinSeats[seat.cabinClass] = (cabinSeats[seat.cabinClass] ?? 0) + 1;
+  for (const seat of aircraft.seats ?? []) {
+    if (!seat.blocked) cabinSeats[seat.cabinClass] = (cabinSeats[seat.cabinClass] ?? 0) + 1;
+  }
   const allocated: Record<string, number> = {};
   for (const fare of fares) {
     const available = cabinSeats[fare.cabinClass] ?? 0;
@@ -955,6 +960,8 @@ export type FlightBookingIntent = {
   contactEmail: string | null;
   contactPhone: string;
   totalAmount: number;
+  /** Seats the buyer picked, one per passenger. Absent = assigned automatically. */
+  seats?: string[];
 };
 
 export type FlightFulfilment =
@@ -1114,12 +1121,17 @@ export async function fulfilFlightBooking(paymentId: number): Promise<FlightFulf
           .from(flightPassengers)
           .where(and(eq(flightPassengers.flightId, flight.id), sql`${flightPassengers.seatNumber} IS NOT NULL`));
         const usedSet = new Set(used.map((row) => (row.seatNumber ?? "").toUpperCase()));
+        const held = await heldFlightSeats(flight.id, tx);
         const free = (aircraft.seats ?? [])
-          .filter((seat) => seat.cabinClass === fare.cabinClass && !usedSet.has(seat.seatNumber.toUpperCase()))
+          .filter((seat) => !seat.blocked && seat.cabinClass === fare.cabinClass && !usedSet.has(seat.seatNumber.toUpperCase()))
           .sort((a, b) => a.row - b.row || a.column.localeCompare(b.column))
-          .slice(0, intent.passengers.length)
-          .map((seat) => seat.seatNumber);
-        if (free.length < intent.passengers.length) {
+          .map((seat) => seat.seatNumber)
+          // Seats another buyer is paying for are only used if nothing else is left.
+          .sort((a, b) => Number(held.has(a.toUpperCase())) - Number(held.has(b.toUpperCase())));
+        // Chosen seats first; any that were taken meanwhile are replaced by the next free seat.
+        const chosen = (intent.seats ?? []).filter((seat) => free.includes(seat));
+        const assigned = [...chosen, ...free.filter((seat) => !chosen.includes(seat))].slice(0, intent.passengers.length);
+        if (assigned.length < intent.passengers.length) {
           problem = "sold-out";
           await tx
             .insert(reconciliationFlags)
@@ -1127,13 +1139,13 @@ export async function fulfilFlightBooking(paymentId: number): Promise<FlightFulf
               gatewayRef: payment.reference,
               amount: payment.amount,
               currency: payment.currency,
-              issue: `Paid for ${intent.passengers.length} seat(s) on flight ${flight.flightNumber} but only ${free.length} seat(s) remain on the aircraft map. Refund required.`,
+              issue: `Paid for ${intent.passengers.length} seat(s) on flight ${flight.flightNumber} but only ${assigned.length} seat(s) remain on the aircraft map. Refund required.`,
               status: "needs-review",
             })
             .onConflictDoNothing();
           return null;
         }
-        for (let i = 0; i < free.length; i++) seats[i] = free[i];
+        for (let i = 0; i < assigned.length; i++) seats[i] = assigned[i];
       }
     }
 

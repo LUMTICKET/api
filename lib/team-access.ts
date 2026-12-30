@@ -44,17 +44,31 @@ export async function getMemberAccess(userId: number): Promise<MemberAccess | nu
   return { ownerId: row.ownerId, profileId: row.profileId, level: toLevel(row.role), tabs };
 }
 
+/** What every flight page loads alongside its own data. */
+const FLIGHT_READS = ["flights", "flights/\\d+", "flights/\\d+/manifest", "flights/airports", "flights/aircraft", "flights/routes"];
+
 /** Per tab: the API areas it may change, and the extra ones it only reads. */
 const TABS: Record<string, { write?: string[]; read?: string[] }> = {
-  fleet: { write: ["fleet"], read: ["seat-templates"] },
+  fleet: { write: ["fleet", "flights/aircraft", "flights/aircraft/*"], read: ["seat-templates"] },
   schedules: { write: ["schedules"], read: ["routes", "fleet", "drivers", "staff", "seat-templates", "terminals"] },
-  bookings: { write: ["bus-bookings"], read: ["schedules", "routes"] },
-  departures: { write: ["departures", "bus-bookings"], read: ["schedules", "routes", "fleet", "drivers", "staff"] },
-  scanning: { write: ["departures", "bus-bookings/*/board", "events/*/scan", "validations"], read: ["schedules", "routes", "events", "events/*"] },
+  bookings: {
+    write: ["bus-bookings", "flights/bookings/**"],
+    read: ["schedules", "routes", ...FLIGHT_READS],
+  },
+  departures: {
+    write: ["departures", "bus-bookings", "flights/bookings/**", "flights/\\d+/operation", "flights/\\d+/boarding/*"],
+    read: ["schedules", "routes", "fleet", "drivers", "staff", ...FLIGHT_READS],
+  },
+  scanning: {
+    write: ["departures", "bus-bookings/*/board", "events/*/scan", "validations", "flights/\\d+/boarding/scan"],
+    read: ["schedules", "routes", "events", "events/*", ...FLIGHT_READS],
+  },
   staff: { write: ["staff", "drivers"] },
   compliance: { write: ["compliance"] },
-  routes: { write: ["routes"], read: ["terminals"] },
-  seats: { write: ["seat-templates"] },
+  routes: { write: ["routes", "flights/routes", "flights/routes/*"], read: ["terminals", "flights/airports"] },
+  seats: { write: ["seat-templates", "flights/aircraft/*"], read: ["flights/aircraft"] },
+  flights: { write: ["flights", "flights/\\d+", "flights/\\d+/**", "payments/paychangu"], read: FLIGHT_READS },
+  "flights/new": { write: ["flights", "flights/\\d+", "flights/\\d+/**", "payments/paychangu"], read: FLIGHT_READS },
   terminals: { write: ["terminals"] },
   trips: { write: ["events", "events/**", "payments/paychangu"] },
   "trips/new": { write: ["events", "events/**", "payments/paychangu"] },
