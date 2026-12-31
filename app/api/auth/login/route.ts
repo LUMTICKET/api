@@ -7,6 +7,10 @@ import {
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { buildAuthUser } from "@/lib/identity";
+import {
+  getInactiveBusinessTypeForUser,
+  inactiveBusinessTypeMessage,
+} from "@/lib/business-types";
 import { createTwoFactorChallenge } from "@/lib/two-factor";
 
 /**
@@ -48,6 +52,17 @@ export async function POST(req: NextRequest) {
     const valid = await comparePassword(password, user.password);
     if (!valid) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+    }
+
+    const inactiveType = await getInactiveBusinessTypeForUser(user.id);
+    if (inactiveType) {
+      return NextResponse.json(
+        {
+          error: inactiveBusinessTypeMessage(inactiveType.name),
+          code: "BUSINESS_TYPE_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     if (user.twoFactorEnabled) {

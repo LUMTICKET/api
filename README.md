@@ -436,7 +436,7 @@ Every failure is `{ "error": "human readable message" }` with the status codes l
 
 ### Business types
 
-`GET /api/business-types` is a public endpoint that lists only **active** business types available for selection during **business registration** (the step after login credentials are created). Paused types are hidden and cannot be selected. The `business_types` table is seeded by default with Event Organizer, Bus Operator, Airline / Flight Operator, and Tourism / Tour Operator.
+`GET /api/business-types` is a public endpoint that lists only **active** business types available for selection during **business registration** (the step after login credentials are created). Paused types are hidden and cannot be selected. Accounts already linked to a paused type cannot sign in: login, 2FA verify, Google sign-in, `/api/auth/me` and refresh return `403` with `code: "BUSINESS_TYPE_INACTIVE"` and a message naming the inactive type. The `business_types` table is seeded by default with Event Organizer, Bus Operator, Airline / Flight Operator, and Tourism / Tour Operator.
 
 ```bash
 curl https://api.lumticket.com/api/business-types

@@ -3,6 +3,10 @@ import { getUserById, startSessionForUser } from "@/lib/auth";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { buildAuthUser } from "@/lib/identity";
+import {
+  getInactiveBusinessTypeForUser,
+  inactiveBusinessTypeMessage,
+} from "@/lib/business-types";
 import { verifyTwoFactorChallenge } from "@/lib/two-factor";
 
 /**
@@ -34,6 +38,17 @@ export async function POST(req: NextRequest) {
     const user = await getUserById(result.userId);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const inactiveType = await getInactiveBusinessTypeForUser(user.id);
+    if (inactiveType) {
+      return NextResponse.json(
+        {
+          error: inactiveBusinessTypeMessage(inactiveType.name),
+          code: "BUSINESS_TYPE_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     const session = await startSessionForUser(user, req);

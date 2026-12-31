@@ -9,7 +9,11 @@ import {
 } from "@/lib/auth";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
 import { allocateBusinessId, buildAuthUser } from "@/lib/identity";
-import { resolveBusinessType } from "@/lib/business-types";
+import {
+  getInactiveBusinessTypeForUser,
+  inactiveBusinessTypeMessage,
+  resolveBusinessType,
+} from "@/lib/business-types";
 import { eq } from "drizzle-orm";
 
 /**
@@ -60,6 +64,19 @@ export async function POST(req: NextRequest) {
     let user = await getUserByEmail(normalizedEmail);
     const isNewAccount = !user;
 
+    if (user) {
+      const inactiveType = await getInactiveBusinessTypeForUser(user.id);
+      if (inactiveType) {
+        return NextResponse.json(
+          {
+            error: inactiveBusinessTypeMessage(inactiveType.name),
+            code: "BUSINESS_TYPE_INACTIVE",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     if (!user) {
       // Creating a brand-new Google account: credentials only, the business
       // itself is registered in the following onboarding step.
@@ -95,6 +112,17 @@ export async function POST(req: NextRequest) {
           .returning();
         user = updated;
       }
+    }
+
+    const inactiveType = await getInactiveBusinessTypeForUser(user.id);
+    if (inactiveType) {
+      return NextResponse.json(
+        {
+          error: inactiveBusinessTypeMessage(inactiveType.name),
+          code: "BUSINESS_TYPE_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     const session = await startSessionForUser(user, req);

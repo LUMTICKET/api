@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { rotateSession, getSession } from "@/lib/session";
-import { signToken } from "@/lib/auth";
+import { getUserById, signToken } from "@/lib/auth";
+import {
+  getInactiveBusinessTypeForUser,
+  inactiveBusinessTypeMessage,
+} from "@/lib/business-types";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,6 +22,20 @@ export async function POST(req: NextRequest) {
     const session = await getSession(rotated.sessionId);
     if (!session) {
       return NextResponse.json({ error: "Session expired" }, { status: 401 });
+    }
+
+    const user = await getUserById(session.userId);
+    const inactiveType = user
+      ? await getInactiveBusinessTypeForUser(user.id)
+      : null;
+    if (inactiveType) {
+      return NextResponse.json(
+        {
+          error: inactiveBusinessTypeMessage(inactiveType.name),
+          code: "BUSINESS_TYPE_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     const accessToken = signToken({

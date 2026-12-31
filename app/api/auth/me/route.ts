@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getUserById, validateSessionToken } from "@/lib/auth";
 import { ensureAuthSchema } from "@/lib/ensure-auth-schema";
 import { buildAuthUser } from "@/lib/identity";
+import {
+  getInactiveBusinessTypeForUser,
+  inactiveBusinessTypeMessage,
+} from "@/lib/business-types";
 
 /**
  * GET /api/auth/me
@@ -30,6 +34,17 @@ export async function GET(req: NextRequest) {
 
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    const inactiveType = await getInactiveBusinessTypeForUser(user.id);
+    if (inactiveType) {
+      return NextResponse.json(
+        {
+          error: inactiveBusinessTypeMessage(inactiveType.name),
+          code: "BUSINESS_TYPE_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     return NextResponse.json(await buildAuthUser(user));

@@ -162,6 +162,36 @@ export async function getBusinessTypeForUser(
   return row?.businessType ?? null;
 }
 
+/** Returns the inactive business type assigned to a user, or null when active/unset. */
+export async function getInactiveBusinessTypeForUser(
+  userId: number
+): Promise<BusinessType | null> {
+  await ensureBusinessTypes();
+  const [row] = await db
+    .select({ businessType: businessTypes })
+    .from(businessTypes)
+    .where(
+      and(
+        eq(businessTypes.isActive, false),
+        or(
+          sql`${businessTypes.id} = (SELECT u."business_type_id" FROM "users" u WHERE u."id" = ${userId})`,
+          sql`${businessTypes.id} = (SELECT COALESCE(bp."business_type_id", u."business_type_id") FROM "users" u LEFT JOIN "business_profiles" bp ON bp."user_id" = u."id" WHERE u."id" = ${userId})`,
+          sql`${businessTypes.id} = (SELECT bp."business_type_id" FROM "team_members" tm JOIN "business_profiles" bp ON bp."id" = tm."business_profile_id" WHERE tm."user_id" = ${userId} LIMIT 1)`
+        )
+      )
+    )
+    .limit(1);
+  return row?.businessType ?? null;
+}
+
+/** Message returned when an account belongs to a paused business type. */
+export function inactiveBusinessTypeMessage(name?: string | null) {
+  const label = name?.trim();
+  return label
+    ? `${label} is inactive. You cannot sign in with this account. Contact Lumticket support.`
+    : "Your business type is inactive. You cannot sign in with this account. Contact Lumticket support.";
+}
+
 /** Sets (or clears) the business type on a user record. */
 export async function setBusinessTypeForUser(
   userId: number,
