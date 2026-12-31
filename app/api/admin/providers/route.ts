@@ -103,10 +103,9 @@ function toProvider(row: NonNullable<Awaited<ReturnType<typeof providerRecord>>>
  * Provider management (admin Provider management screen).
  * GET    /api/admin/providers — business profiles with owner, type, service, commission and status.
  * POST   /api/admin/providers — creates the owner login and the business profile together.
- * PATCH  /api/admin/providers?id=<profileId> — disabled: the admin dashboard is view only and
- *        must not change a provider's information or documents. Verification decisions use
- *        POST /api/admin/verification; DELETE removes a business that has no financial history.
- * DELETE /api/admin/providers?id=<profileId> — deletes a business that has no financial history.
+ * PATCH  /api/admin/providers?id=<profileId> — blocks or unblocks the business.
+ *        The only accepted change is { accountStatus: "active" | "suspended" }.
+ *        Providers are never deleted from the admin dashboard.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -292,25 +291,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  // Admin provider management is view only: the business owns its information and its
-  // documents. An admin can view a provider, verify it or delete it, but cannot change it.
-  try {
-    const user = await getPlatformUser(req);
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    return NextResponse.json(
-      {
-        error:
-          "Provider details are managed by the business and cannot be edited from the admin dashboard. You can view or delete the business instead.",
-      },
-      { status: 403 }
-    );
-  } catch (err) {
-    console.error("Update provider error:", err);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
-  }
-}
-
-export async function DELETE(req: NextRequest) {
+  // Admin provider management is view only, except for blocking and unblocking.
+  // The business owns its information and documents. Blocking (suspending) stops
+  // new sales; a provider is never deleted from the admin dashboard.
   try {
     await ensureOperationalSchema();
     const user = await getPlatformUser(req);
@@ -319,45 +302,47 @@ export async function DELETE(req: NextRequest) {
     const id = parseId(new URL(req.url).searchParams.get("id") ?? "");
     if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
 
-    const [profile] = await db.select().from(businessProfiles).where(eq(businessProfiles.id, id)).limit(1);
-    if (!profile) return NextResponse.json({ error: "Provider not found" }, { status: 404 });
-
-    const [activity] = await db.execute<{ total: string }>(sql`
-      SELECT (
-        (SELECT COUNT(*) FROM "payments" WHERE "business_profile_id" = ${id}) +
-        (SELECT COUNT(*) FROM "bus_bookings" WHERE "business_profile_id" = ${id}) +
-        (SELECT COUNT(*) FROM "flight_passengers" WHERE "business_profile_id" = ${id}) +
-        (SELECT COUNT(*) FROM "commission_invoices" WHERE "business_profile_id" = ${id}) +
-        (SELECT COUNT(*) FROM "payouts" WHERE "business_profile_id" = ${id})
-      )::text AS total
-    `);
-    if (Number(activity?.total ?? 0) > 0) {
+    const body = await req.json();
+    const accountStatus = String(body.accountStatus ?? body.status ?? "").trim().toLowerCase() as
+      | (typeof statuses)[number]
+      | "";
+    if (accountStatus !== "active" && accountStatus !== "suspended") {
       return NextResponse.json(
         {
           error:
-            "This business has bookings, payments or invoices and cannot be deleted. Suspend it instead to stop new sales.",
+            "Use PATCH only to block or unblock a provider: send { accountStatus: \"suspended\" } to block or { accountStatus: \"active\" } to unblock.",
         },
-        { status: 409 }
+        { status: 400 }
       );
     }
 
-    await db.transaction(async (tx) => {
-      await tx.delete(businessProfiles).where(eq(businessProfiles.id, id));
-      await tx
-        .update(users)
-        .set({ isInBusiness: false, businessProfileId: null, updatedAt: new Date() })
-        .where(eq(users.id, profile.userId));
-    });
+    const [profile] = await db
+      .select({ id: businessProfiles.id })
+      .from(businessProfiles)
+      .where(eq(businessProfiles.id, id))
+      .limit(1);
+    if (!profile) return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+
+    await db
+      .update(businessProfiles)
+      .set({ accountStatus, updatedAt: new Date() })
+      .where(eq(businessProfiles.id, id));
 
     await createPlatformAudit(
       user.email ?? `user-${user.id}`,
-      "Deleted business profile",
+      accountStatus === "suspended" ? "Blocked provider" : "Unblocked provider",
       `business-profile/${id}`
     );
 
-    return NextResponse.json({ ok: true });
+    const row = await providerRecord(id);
+    return NextResponse.json({
+      ok: true,
+      accountStatus,
+      message: accountStatus === "suspended" ? "Provider blocked." : "Provider unblocked.",
+      provider: row ? toProvider(row) : null,
+    });
   } catch (err) {
-    console.error("Delete provider error:", err);
+    console.error("Update provider error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

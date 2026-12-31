@@ -43,6 +43,10 @@ function generateAgentPassword(): string {
  *      Creates the agent login with an auto-generated password and emails it to the
  *      agent. The admin never types the password. When no existing channel is chosen,
  *      a new retail channel point is created with the given exact location.
+ * PATCH /api/admin/agents?id=<agentId> — updates name, email, phone, location, city,
+ *      status (active or suspended) and the POS counter channel of the agent.
+ * DELETE /api/admin/agents?id=<agentId> — removes the agent and the agent login.
+ *      The retail channel point stays.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -265,6 +269,161 @@ export async function POST(req: NextRequest) {
     );
   } catch (err) {
     console.error("Admin create agent error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+
+export async function PATCH(req: NextRequest) {
+  try {
+    await ensureOperationalSchema();
+    const user = await getPlatformUser(req);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const id = parseId(new URL(req.url).searchParams.get("id") ?? "");
+    if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
+
+    const [agent] = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
+    if (!agent) return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+
+    const body = await req.json();
+    const patch: Partial<typeof agents.$inferInsert> = {};
+    const loginPatch: Partial<typeof users.$inferInsert> = {};
+
+    if (body.name !== undefined) {
+      const name = String(body.name ?? "").trim();
+      if (!name) return NextResponse.json({ error: "Agent name cannot be empty" }, { status: 400 });
+      patch.name = name.slice(0, 255);
+      loginPatch.name = name.slice(0, 255);
+    }
+
+    if (body.email !== undefined) {
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!isValidEmail(email)) {
+        return NextResponse.json({ error: "Enter a valid agent email address" }, { status: 400 });
+      }
+      const [other] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = ${email} AND ${users.id} <> ${agent.userId}`)
+        .limit(1);
+      if (other) {
+        return NextResponse.json({ error: "A user account with this email already exists" }, { status: 409 });
+      }
+      patch.email = email;
+      loginPatch.email = email;
+    }
+
+    if (body.phone !== undefined) {
+      const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
+      if (rawPhone && !isValidPhone(rawPhone)) {
+        return NextResponse.json({ error: "Enter a valid phone number" }, { status: 400 });
+      }
+      const phone = rawPhone ? normalizePhone(rawPhone) : null;
+      if (phone) {
+        const [otherPhone] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(sql`${users.phone} = ${phone} AND ${users.id} <> ${agent.userId}`)
+          .limit(1);
+        if (otherPhone) return NextResponse.json({ error: "Phone already registered" }, { status: 409 });
+      }
+      patch.phone = phone;
+      loginPatch.phone = phone;
+    }
+
+    if (body.location !== undefined) patch.location = optionalText(body.location, 500);
+    if (body.city !== undefined) patch.city = optionalText(body.city, 100);
+
+    if (body.status !== undefined) {
+      const status = String(body.status ?? "").trim().toLowerCase();
+      if (status !== "active" && status !== "suspended") {
+        return NextResponse.json({ error: "status must be active or suspended" }, { status: 400 });
+      }
+      patch.status = status;
+    }
+
+    if (body.channelId !== undefined) {
+      if (body.channelId === null || body.channelId === "") {
+        patch.channelId = null;
+      } else {
+        const channelId = parseId(String(body.channelId));
+        if (!channelId) return NextResponse.json({ error: "Select a valid POS counter channel" }, { status: 400 });
+        const [channel] = await db
+          .select({ id: retailChannels.id })
+          .from(retailChannels)
+          .where(eq(retailChannels.id, channelId))
+          .limit(1);
+        if (!channel) return NextResponse.json({ error: "POS counter channel not found" }, { status: 404 });
+        patch.channelId = channelId;
+      }
+    }
+
+    if (!Object.keys(patch).length) {
+      return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+    }
+    patch.updatedAt = new Date();
+
+    await db.transaction(async (tx) => {
+      await tx.update(agents).set(patch).where(eq(agents.id, id));
+      if (Object.keys(loginPatch).length) {
+        await tx
+          .update(users)
+          .set({ ...loginPatch, updatedAt: new Date() })
+          .where(eq(users.id, agent.userId));
+      }
+    });
+
+    try {
+      await createPlatformAudit(
+        user.email ?? `user-${user.id}`,
+        "Updated agent",
+        `agent/${patch.email ?? agent.email}`
+      );
+    } catch (auditErr) {
+      console.error("Agent audit error:", auditErr);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      message: `Agent ${patch.name ?? agent.name} updated.`,
+    });
+  } catch (err) {
+    console.error("Admin update agent error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    await ensureOperationalSchema();
+    const user = await getPlatformUser(req);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const id = parseId(new URL(req.url).searchParams.get("id") ?? "");
+    if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
+
+    const [agent] = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
+    if (!agent) return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+
+    await db.transaction(async (tx) => {
+      await tx.delete(agents).where(eq(agents.id, id));
+      await tx.delete(users).where(eq(users.id, agent.userId));
+    });
+
+    try {
+      await createPlatformAudit(
+        user.email ?? `user-${user.id}`,
+        "Deleted agent",
+        `agent/${agent.email}`
+      );
+    } catch (auditErr) {
+      console.error("Agent audit error:", auditErr);
+    }
+
+    return NextResponse.json({ ok: true, message: `Agent ${agent.name} deleted.` });
+  } catch (err) {
+    console.error("Admin delete agent error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }
