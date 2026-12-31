@@ -436,7 +436,7 @@ Every failure is `{ "error": "human readable message" }` with the status codes l
 
 ### Business types
 
-`GET /api/business-types` is a public endpoint that lists the business types available for selection during **business registration** (the step after login credentials are created). The `business_types` table is seeded by default with Event Organizer, Bus Operator, Airline / Flight Operator, and Tourism / Tour Operator.
+`GET /api/business-types` is a public endpoint that lists only **active** business types available for selection during **business registration** (the step after login credentials are created). Paused types are hidden and cannot be selected. The `business_types` table is seeded by default with Event Organizer, Bus Operator, Airline / Flight Operator, and Tourism / Tour Operator.
 
 ```bash
 curl https://api.lumticket.com/api/business-types
@@ -447,12 +447,12 @@ Response shape:
 ```json
 {
   "businessTypes": [
-    { "id": 1, "name": "Event Organizer", "slug": "event-organizer", "description": "Concerts, festivals, sports, and other live events" }
+    { "id": 1, "name": "Event Organizer", "slug": "event-organizer", "description": "Concerts, festivals, sports, and other live events", "isActive": true }
   ]
 }
 ```
 
-`businessType` values are accepted as an id (`1`), a slug (`"event-organizer"`), or a name (`"Event Organizer"`). Pass `?includeInactive=1` to include disabled types.
+`businessType` values are accepted as an id (`1`), a slug (`"event-organizer"`), or a name (`"Event Organizer"`). Inactive types are rejected with `400`. Admins manage paused and active types through `/api/admin/categories`.
 
 ### Sign up (login credentials only)
 

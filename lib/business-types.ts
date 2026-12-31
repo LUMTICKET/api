@@ -183,5 +183,6 @@ export function serializeBusinessType(businessType: BusinessType | null) {
     name: businessType.name,
     slug: businessType.slug,
     description: businessType.description,
+    isActive: businessType.isActive,
   };
 }

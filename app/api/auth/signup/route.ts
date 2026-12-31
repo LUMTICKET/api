@@ -95,9 +95,9 @@ export async function POST(req: NextRequest) {
     let businessTypeId: number | null = null;
     if (businessType !== undefined && businessType !== null && businessType !== "") {
       const resolved = await resolveBusinessType(businessType);
-      if (!resolved) {
+      if (!resolved || !resolved.isActive) {
         return NextResponse.json(
-          { error: "Invalid businessType. See GET /api/business-types" },
+          { error: "Invalid or inactive businessType. See GET /api/business-types" },
           { status: 400 }
         );
       }
@@ -161,9 +161,9 @@ export async function PATCH(req: NextRequest) {
 
     const body = await req.json();
     const resolved = await resolveBusinessType(body.businessType);
-    if (!resolved) {
+    if (!resolved || !resolved.isActive) {
       return NextResponse.json(
-        { error: "Invalid businessType. See GET /api/business-types" },
+        { error: "Invalid or inactive businessType. See GET /api/business-types" },
         { status: 400 }
       );
     }

@@ -73,9 +73,9 @@ export async function POST(req: NextRequest) {
     }
 
     const resolvedBusinessType = await resolveBusinessType(body.businessType);
-    if (!resolvedBusinessType) {
+    if (!resolvedBusinessType || !resolvedBusinessType.isActive) {
       return NextResponse.json(
-        { error: "Invalid businessType. See GET /api/business-types" },
+        { error: "Invalid or inactive businessType. See GET /api/business-types" },
         { status: 400 }
       );
     }
