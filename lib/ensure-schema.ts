@@ -964,6 +964,23 @@ async function runEnsure() {
   `);
 
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "agents" (
+      "id" serial PRIMARY KEY,
+      "user_id" integer NOT NULL UNIQUE REFERENCES "users"("id") ON DELETE CASCADE,
+      "channel_id" integer REFERENCES "retail_channels"("id") ON DELETE SET NULL,
+      "name" varchar(255) NOT NULL,
+      "email" varchar(255) NOT NULL,
+      "phone" varchar(50),
+      "location" varchar(500),
+      "city" varchar(100),
+      "status" varchar(20) DEFAULT 'active' NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "agents_channel_idx" ON "agents" ("channel_id")`);
+
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "disputes" (
       "id" serial PRIMARY KEY,
       "reference" varchar(64) NOT NULL UNIQUE,

@@ -470,3 +470,31 @@ export async function sendVerificationChangesEmail(p: {
     html,
   });
 }
+
+/** Sends an agent their login email and the auto-created first password. */
+export async function sendAgentCredentialsEmail(p: {
+  to: string;
+  name: string;
+  password: string;
+  channelName?: string | null;
+  location?: string | null;
+}) {
+  const rows: [string, string][] = [["Email", p.to]];
+  if (p.channelName) rows.push(["POS counter", p.channelName]);
+  if (p.location) rows.push(["Location", p.location]);
+  const html = simpleEmail(
+    "Your agent account is ready",
+    `Hi <strong style="color:#fafafa;">${esc(p.name)}</strong>, an agent account was created for you on Lumticket. Sign in with this email address and the password below:</p>
+<p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;letter-spacing:2px;font-weight:700;color:#e5a100;background:#0a0a0a;border:1px solid #262626;border-radius:12px;padding:16px 12px;text-align:center;margin:0 0 12px;">${esc(p.password)}</p>
+<p style="color:#a3a3a3;font-size:15px;line-height:1.6;margin:0 0 12px;">Keep this password private. Change it after you sign in.`,
+    rows,
+    "If you did not expect this account, contact Lumticket support straight away.",
+  );
+  await getTransport().sendMail({
+    from: process.env.FROM_EMAIL || "Lumticket <no-reply@lumticket.com>",
+    to: p.to,
+    subject: "Your Lumticket agent account and password",
+    text: `Hi ${p.name},\n\nAn agent account was created for you on Lumticket.\n\nEmail: ${p.to}${p.channelName ? `\nPOS counter: ${p.channelName}` : ""}${p.location ? `\nLocation: ${p.location}` : ""}\nPassword: ${p.password}\n\nSign in with this email and password. Keep it private and change it after you sign in.`,
+    html,
+  });
+}

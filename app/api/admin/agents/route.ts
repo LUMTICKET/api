@@ -1,0 +1,270 @@
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { agents, retailChannels, users } from "@/drizzle/schema";
+import { createPlatformAudit, getPlatformUser } from "@/lib/admin";
+import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { hashPassword, isValidEmail, isValidPhone, normalizePhone } from "@/lib/auth";
+import { sendAgentCredentialsEmail } from "@/lib/email";
+import { parseId } from "@/lib/ownership";
+import { channelTypeLabel } from "@/lib/admin-labels";
+
+function optionalText(value: unknown, max: number): string | null {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  return text ? text.slice(0, max) : null;
+}
+
+/** Random first password: 4 upper, 4 lower and 4 digits, then shuffled. */
+function generateAgentPassword(): string {
+  const pick = (chars: string, count: number) => {
+    let out = "";
+    for (let i = 0; i < count; i += 1) out += chars[crypto.randomInt(chars.length)];
+    return out;
+  };
+  const raw =
+    pick("ABCDEFGHJKLMNPQRSTUVWXYZ", 4) +
+    pick("abcdefghijkmnopqrstuvwxyz", 4) +
+    pick("23456789", 4);
+  const chars = raw.split("");
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+/**
+ * Field agents (admin Agents screen).
+ * An agent is a login account that operates one retail channel point as a POS counter.
+ * GET  /api/admin/agents — agents with their login email, channel, location and status.
+ * POST /api/admin/agents — { name, email, phone?, channelId? | channelName?, location?, city? }.
+ *      Creates the agent login with an auto-generated password and emails it to the
+ *      agent. The admin never types the password. When no existing channel is chosen,
+ *      a new retail channel point is created with the given exact location.
+ */
+export async function GET(req: NextRequest) {
+  try {
+    await ensureOperationalSchema();
+    const user = await getPlatformUser(req);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const rows = await db.execute<{
+      id: number;
+      user_id: number;
+      channel_id: number | null;
+      name: string;
+      email: string;
+      phone: string | null;
+      location: string | null;
+      city: string | null;
+      status: string;
+      created_at: string | Date;
+      channel_name: string | null;
+      channel_kind: string | null;
+      channel_location: string | null;
+      channel_city: string | null;
+    }>(sql`
+      SELECT a."id", a."user_id", a."channel_id", a."name", a."email", a."phone",
+        COALESCE(NULLIF(a."location", ''), rc."location") AS location,
+        COALESCE(NULLIF(a."city", ''), rc."city") AS city,
+        a."status", a."created_at",
+        rc."name" AS channel_name, rc."kind" AS channel_kind,
+        rc."location" AS channel_location, rc."city" AS channel_city
+      FROM "agents" a
+      LEFT JOIN "retail_channels" rc ON rc."id" = a."channel_id"
+      ORDER BY a."created_at" DESC
+      LIMIT 500
+    `);
+
+    return NextResponse.json({
+      agents: rows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        channelId: r.channel_id,
+        name: r.name,
+        email: r.email,
+        phone: r.phone ?? "",
+        location: r.location ?? "",
+        city: r.city ?? "",
+        status: r.status === "suspended" ? "Suspended" : "Active",
+        rawStatus: r.status,
+        channelName: r.channel_name ?? "",
+        channelType: r.channel_kind ? channelTypeLabel(r.channel_kind) : "",
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err) {
+    console.error("Admin list agents error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await ensureOperationalSchema();
+    const user = await getPlatformUser(req);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const body = await req.json();
+    const name = String(body.name ?? "").trim();
+    if (!name) return NextResponse.json({ error: "Agent name is required" }, { status: 400 });
+
+    const email = String(body.email ?? "").trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      return NextResponse.json({ error: "Enter a valid agent email address" }, { status: 400 });
+    }
+
+    const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
+    if (rawPhone && !isValidPhone(rawPhone)) {
+      return NextResponse.json({ error: "Enter a valid phone number" }, { status: 400 });
+    }
+    const phone = rawPhone ? normalizePhone(rawPhone) : null;
+
+    const location = optionalText(body.location, 500);
+    const city = optionalText(body.city, 100);
+
+    // Resolve the POS counter channel: pick an existing one, or create a new point.
+    let channel: typeof retailChannels.$inferSelect | undefined;
+    const rawChannelId = body.channelId;
+    const createNew = rawChannelId === undefined || rawChannelId === null || rawChannelId === "" || rawChannelId === "new";
+    if (!createNew) {
+      const channelId = parseId(String(rawChannelId));
+      if (!channelId) return NextResponse.json({ error: "Select a valid POS counter channel" }, { status: 400 });
+      [channel] = await db.select().from(retailChannels).where(eq(retailChannels.id, channelId)).limit(1);
+      if (!channel) return NextResponse.json({ error: "POS counter channel not found" }, { status: 404 });
+    } else {
+      const channelName = String(body.channelName ?? "").trim();
+      if (!channelName) {
+        return NextResponse.json(
+          { error: "Select a POS counter channel or enter a name for the new retail channel point" },
+          { status: 400 },
+        );
+      }
+      if (!location) {
+        return NextResponse.json({ error: "Enter the exact location of the retail channel point" }, { status: 400 });
+      }
+    }
+
+    const [existingUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`)
+      .limit(1);
+    if (existingUser) {
+      return NextResponse.json({ error: "A user account with this email already exists" }, { status: 409 });
+    }
+    if (phone) {
+      const [existingPhone] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.phone, phone))
+        .limit(1);
+      if (existingPhone) return NextResponse.json({ error: "Phone already registered" }, { status: 409 });
+    }
+
+    const password = generateAgentPassword();
+    const passwordHash = await hashPassword(password);
+
+    const created = await db.transaction(async (tx) => {
+      let channelRow = channel;
+      if (!channelRow) {
+        const [newChannel] = await tx
+          .insert(retailChannels)
+          .values({
+            name: String(body.channelName).trim(),
+            kind: "agent",
+            location,
+            city,
+            phone,
+            status: "active",
+          })
+          .returning();
+        channelRow = newChannel;
+      } else if (location || city) {
+        const [updatedChannel] = await tx
+          .update(retailChannels)
+          .set({
+            ...(location ? { location } : {}),
+            ...(city ? { city } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(retailChannels.id, channelRow.id))
+          .returning();
+        channelRow = updatedChannel ?? channelRow;
+      }
+
+      // Agent login: email + auto-created password. No Business ID (not a business).
+      const [account] = await tx
+        .insert(users)
+        .values({
+          email,
+          phone,
+          password: passwordHash,
+          name,
+          isInBusiness: false,
+        })
+        .returning();
+
+      const [agent] = await tx
+        .insert(agents)
+        .values({
+          userId: account.id,
+          channelId: channelRow.id,
+          name,
+          email,
+          phone,
+          location: location ?? channelRow.location ?? null,
+          city: city ?? channelRow.city ?? null,
+          status: "active",
+        })
+        .returning();
+
+      return { agent, channel: channelRow };
+    });
+
+    try {
+      await createPlatformAudit(
+        user.email ?? `user-${user.id}`,
+        "Created agent",
+        `agent/${created.agent.email} (${created.channel.name})`
+      );
+    } catch (auditErr) {
+      console.error("Agent audit error:", auditErr);
+    }
+
+    let emailSent = false;
+    let emailError: string | null = null;
+    try {
+      await sendAgentCredentialsEmail({
+        to: email,
+        name,
+        password,
+        channelName: created.channel.name,
+        location: created.agent.location,
+      });
+      emailSent = true;
+    } catch (mailErr) {
+      emailError = mailErr instanceof Error ? mailErr.message : "the email could not be sent.";
+      console.error("Agent credentials email error:", mailErr);
+    }
+
+    return NextResponse.json(
+      {
+        agent: created.agent,
+        channel: created.channel,
+        emailSent,
+        emailTo: email,
+        emailError,
+        message: emailSent
+          ? `Agent ${name} added. The login password was sent to ${email}.`
+          : `Agent ${name} added, but the password email to ${email} failed: ${emailError}`,
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("Admin create agent error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}

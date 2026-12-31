@@ -1957,6 +1957,27 @@ export const retailChannels = pgTable("retail_channels", {
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });
 
+/** Field agents: login accounts that operate a retail channel point as a POS counter. */
+export const agents = pgTable("agents", {
+  id: serial("id").primaryKey(),
+  /** The login account of the agent (users.id). One account per agent. */
+  userId: integer("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** The retail channel point / POS counter the agent operates (retail_channels.id). */
+  channelId: integer("channel_id").references(() => retailChannels.id, { onDelete: "set null" }),
+  name: varchar("name", { length: 255 }).notNull(),
+  email: varchar("email", { length: 255 }).notNull(),
+  phone: varchar("phone", { length: 50 }),
+  /** Exact point location: address, landmark or map pin text. */
+  location: varchar("location", { length: 500 }),
+  city: varchar("city", { length: 100 }),
+  status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "suspended">(),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
+});
+
 /** Customer disputes escalated to the platform. */
 export const disputes = pgTable("disputes", {
   id: serial("id").primaryKey(),
