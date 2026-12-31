@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
             viewUrl: d.id ? `/api/admin/documents/${d.id}` : null,
           }))
         : ((r.profile_documents as any[]) ?? []).map((d) => ({
-            id: null,
+            id: parseId(String(d?.id ?? "")) ?? null,
             title: d?.title ?? "Document",
             docType: d?.type ?? d?.docType ?? "",
             status: d?.status ?? "pending",

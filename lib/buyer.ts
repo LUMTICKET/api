@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/drizzle/schema";
 import { getCurrentUser } from "@/lib/auth-kyb";
+import { getCurrentCustomer } from "@/lib/customer-auth";
 import { readConfirmedEmail } from "@/lib/email-verify";
 
 /**
@@ -46,10 +47,36 @@ export type Buyer = {
  */
 export async function resolveBuyer(
   req: NextRequest,
-  body: { emailToken?: unknown } | null,
+  body: { emailToken?: unknown; phone?: unknown } | null,
 ): Promise<{ ok: true; buyer: Buyer } | { ok: false; error: string; status: number; code?: string }> {
   const user = await getCurrentUser(req);
   if (user) return { ok: true, buyer: { userId: user.id, email: user.email, name: user.name, signedIn: true, meta: {} } };
+
+  // Signed-in customer account (email code or Google). Purchases stay on the
+  // shared buyer user so existing booking/payment foreign keys keep working;
+  // the customer record is linked through payments.metadata.
+  const customer = await getCurrentCustomer(req);
+  if (customer?.email) {
+    const userId = await emailBuyerUserId();
+    const accessToken = crypto.randomBytes(24).toString("hex");
+    return {
+      ok: true,
+      buyer: {
+        userId,
+        email: customer.email,
+        name: customer.name,
+        signedIn: false,
+        meta: {
+          buyerEmail: customer.email,
+          buyerName: customer.name,
+          buyerPhone: customer.phone,
+          buyerCustomerId: customer.id,
+          emailConfirmed: true,
+          accessToken,
+        },
+      },
+    };
+  }
 
   const email = readConfirmedEmail(body?.emailToken);
   if (!email) {
@@ -62,7 +89,17 @@ export async function resolveBuyer(
   }
   const userId = await emailBuyerUserId();
   const accessToken = crypto.randomBytes(24).toString("hex");
-  return { ok: true, buyer: { userId, email, name: null, signedIn: false, meta: { buyerEmail: email, emailConfirmed: true, accessToken } } };
+  const buyerPhone = typeof body?.phone === "string" ? body.phone.trim() : null;
+  return {
+    ok: true,
+    buyer: {
+      userId,
+      email,
+      name: null,
+      signedIn: false,
+      meta: { buyerEmail: email, ...(buyerPhone ? { buyerPhone } : {}), emailConfirmed: true, accessToken },
+    },
+  };
 }
 
 /** Constant-time check of the token an email buyer polls their payment with. */

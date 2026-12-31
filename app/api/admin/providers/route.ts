@@ -103,7 +103,9 @@ function toProvider(row: NonNullable<Awaited<ReturnType<typeof providerRecord>>>
  * Provider management (admin Provider management screen).
  * GET    /api/admin/providers — business profiles with owner, type, service, commission and status.
  * POST   /api/admin/providers — creates the owner login and the business profile together.
- * PATCH  /api/admin/providers?id=<profileId> — edits profile details, commission, verification or status.
+ * PATCH  /api/admin/providers?id=<profileId> — disabled: the admin dashboard is view only and
+ *        must not change a provider's information or documents. Verification decisions use
+ *        POST /api/admin/verification; DELETE removes a business that has no financial history.
  * DELETE /api/admin/providers?id=<profileId> — deletes a business that has no financial history.
  */
 export async function GET(req: NextRequest) {
@@ -290,144 +292,18 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  // Admin provider management is view only: the business owns its information and its
+  // documents. An admin can view a provider, verify it or delete it, but cannot change it.
   try {
-    await ensureOperationalSchema();
-    await ensureBusinessTypes();
     const user = await getPlatformUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-    const id = parseId(new URL(req.url).searchParams.get("id") ?? "");
-    if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
-
-    const [profile] = await db.select().from(businessProfiles).where(eq(businessProfiles.id, id)).limit(1);
-    if (!profile) return NextResponse.json({ error: "Provider not found" }, { status: 404 });
-
-    const body = await req.json();
-    const patch: Partial<typeof businessProfiles.$inferInsert> = {};
-
-    if (body.businessName !== undefined) {
-      const businessName = String(body.businessName).trim();
-      if (!businessName) return NextResponse.json({ error: "businessName cannot be empty" }, { status: 400 });
-      patch.businessName = businessName;
-    }
-    if (body.type !== undefined) {
-      if (!profileTypes.includes(body.type)) {
-        return NextResponse.json({ error: "type must be individual or company" }, { status: 400 });
-      }
-      patch.type = body.type;
-    }
-    if (body.tradingName !== undefined) patch.tradingName = optionalText(body.tradingName);
-    if (body.registrationNumber !== undefined) patch.registrationNumber = optionalText(body.registrationNumber);
-    if (body.taxId !== undefined) patch.taxId = optionalText(body.taxId);
-    if (body.email !== undefined) {
-      const email = optionalText(body.email)?.toLowerCase() ?? null;
-      if (email && !isValidEmail(email)) {
-        return NextResponse.json({ error: "Enter a valid business email address" }, { status: 400 });
-      }
-      patch.email = email;
-    }
-    if (body.phone !== undefined) patch.phone = optionalText(body.phone);
-    if (body.address !== undefined) patch.address = optionalText(body.address);
-    if (body.city !== undefined) patch.city = optionalText(body.city);
-    if (body.country !== undefined) patch.country = optionalText(body.country);
-    if (body.website !== undefined) patch.website = optionalText(body.website);
-    if (body.description !== undefined) patch.description = optionalText(body.description);
-    if (body.category !== undefined) patch.category = optionalText(body.category);
-    if (body.commissionRate !== undefined) {
-      const commission = parseCommission(body.commissionRate);
-      if (!commission.ok) {
-        return NextResponse.json({ error: "commissionRate must be between 0 and 100" }, { status: 400 });
-      }
-      patch.commissionRate = commission.value;
-    }
-    if (body.accountStatus !== undefined) {
-      if (!statuses.includes(body.accountStatus)) {
-        return NextResponse.json({ error: "accountStatus must be active or suspended" }, { status: 400 });
-      }
-      patch.accountStatus = body.accountStatus;
-    }
-    if (body.isVerified !== undefined) patch.isVerified = Boolean(body.isVerified);
-
-    let category: Awaited<ReturnType<typeof resolveBusinessType>> = null;
-    if (body.businessTypeId !== undefined) {
-      if (body.businessTypeId === null || String(body.businessTypeId).trim() === "") {
-        patch.businessTypeId = null;
-      } else {
-        category = await resolveBusinessType(body.businessTypeId);
-        if (!category) return NextResponse.json({ error: "Choose a valid service category" }, { status: 400 });
-        patch.businessTypeId = category.id;
-      }
-    }
-
-    const ownerName = body.ownerName !== undefined ? String(body.ownerName).trim() : undefined;
-    if (ownerName !== undefined && !ownerName) {
-      return NextResponse.json({ error: "ownerName cannot be empty" }, { status: 400 });
-    }
-
-    if (!Object.keys(patch).length && ownerName === undefined) {
-      return NextResponse.json({ error: "No fields to update" }, { status: 400 });
-    }
-
-    await db.transaction(async (tx) => {
-      if (Object.keys(patch).length) {
-        await tx
-          .update(businessProfiles)
-          .set({ ...patch, updatedAt: new Date() })
-          .where(eq(businessProfiles.id, id));
-      }
-
-      const ownerPatch: Partial<typeof users.$inferInsert> = {};
-      if (ownerName !== undefined) ownerPatch.name = ownerName;
-      if (category !== null) ownerPatch.businessTypeId = category.id;
-      else if (body.businessTypeId !== undefined && patch.businessTypeId === null) ownerPatch.businessTypeId = null;
-      if (Object.keys(ownerPatch).length) {
-        await tx
-          .update(users)
-          .set({ ...ownerPatch, updatedAt: new Date() })
-          .where(eq(users.id, profile.userId));
-      }
-
-      if (body.isVerified !== undefined) {
-        const nextStatus = patch.isVerified ? "approved" : "re-verification";
-        const [existingReview] = await tx
-          .select()
-          .from(kycReviews)
-          .where(eq(kycReviews.businessProfileId, id))
-          .limit(1);
-        if (existingReview) {
-          await tx
-            .update(kycReviews)
-            .set({
-              status: nextStatus,
-              reviewerId: user.id,
-              decidedAt: new Date(),
-              updatedAt: new Date(),
-            })
-            .where(eq(kycReviews.id, existingReview.id));
-        } else {
-          await tx.insert(kycReviews).values({
-            businessProfileId: id,
-            status: nextStatus,
-            riskTier: "low",
-            reviewerId: user.id,
-            decidedAt: new Date(),
-          });
-        }
-      }
-    });
-
-    const action =
-      body.accountStatus === "suspended" && profile.accountStatus !== "suspended"
-        ? "Suspended account"
-        : body.accountStatus === "active" && profile.accountStatus === "suspended"
-          ? "Reactivated account"
-          : body.isVerified !== undefined
-            ? "Updated business verification"
-            : "Updated business profile";
-    await createPlatformAudit(user.email ?? `user-${user.id}`, action, `business-profile/${id}`);
-
-    const row = await providerRecord(id);
-    return NextResponse.json(row ? toProvider(row) : { id });
+    return NextResponse.json(
+      {
+        error:
+          "Provider details are managed by the business and cannot be edited from the admin dashboard. You can view or delete the business instead.",
+      },
+      { status: 403 }
+    );
   } catch (err) {
     console.error("Update provider error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

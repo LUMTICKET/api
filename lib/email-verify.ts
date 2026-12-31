@@ -30,7 +30,7 @@ export function maskEmail(email: string) {
 }
 
 /** Emails a fresh code. Any older unused code for the same address stops working. */
-export async function startEmailVerification(rawEmail: string) {
+export async function startEmailVerification(rawEmail: string, options: { temporaryPassword?: string | null } = {}) {
   const email = normalizeEmail(rawEmail);
   const code = String(crypto.randomInt(0, 10 ** CODE_LENGTH)).padStart(CODE_LENGTH, "0");
   const token = crypto.randomBytes(32).toString("hex");
@@ -44,7 +44,12 @@ export async function startEmailVerification(rawEmail: string) {
   });
 
   try {
-    await sendBuyerConfirmEmail({ to: email, code, expiresInMinutes: Math.round(CODE_TTL_MS / 60000) });
+    await sendBuyerConfirmEmail({
+      to: email,
+      code,
+      expiresInMinutes: Math.round(CODE_TTL_MS / 60000),
+      temporaryPassword: options.temporaryPassword ?? null,
+    });
   } catch (err) {
     console.error("Buyer confirmation email failed:", err);
     await db.delete(emailVerifications).where(eq(emailVerifications.token, token));

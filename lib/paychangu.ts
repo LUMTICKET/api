@@ -677,9 +677,13 @@ export async function settlePaychanguPayment(paymentId: number): Promise<void> {
     const { isParcelShipmentPayment, fulfilParcelShipment } = await import("@/lib/parcels");
     if (isParcelShipmentPayment(paymentMeta)) {
       const result = await fulfilParcelShipment(payment.id);
-      if (result.parcel && paymentMeta.collection === "business") {
-        const { recordCommissionForPayment } = await import("@/lib/commission");
-        await recordCommissionForPayment(payment.id);
+      if (result.parcel) {
+        const { linkCustomerForPayment } = await import("@/lib/customers");
+        await linkCustomerForPayment(payment.id).catch((err) => console.error("linkCustomerForPayment failed:", err));
+        if (paymentMeta.collection === "business") {
+          const { recordCommissionForPayment } = await import("@/lib/commission");
+          await recordCommissionForPayment(payment.id);
+        }
       }
       return;
     }

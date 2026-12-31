@@ -1036,10 +1036,10 @@ audit log.
 
 - `GET /api/admin/overview` — live platform KPIs, attention list and category totals.
 - `GET /api/admin/customers` — customer directory; `PATCH ?id=` updates name/phone/email/country/status.
-- `GET` `POST` `PATCH` `DELETE /api/admin/providers` — provider directory; `POST` creates the owner login
-  and business profile, `PATCH ?id=` edits profile details, service category, commission rate,
-  verification flag and account status (`active|suspended`), and `DELETE ?id=` removes a business
-  with no bookings, payments or invoices (suspend it instead when it has financial history).
+- `GET` `POST` `DELETE /api/admin/providers` — provider directory; `POST` creates the owner login
+  and business profile, and `DELETE ?id=` removes a business with no bookings, payments or
+  invoices (suspend it instead when it has financial history). `PATCH` is disabled with `403`:
+  the admin dashboard is view only and must not change a provider's information or documents.
 - `GET /api/admin/verification` — KYC review queue joined with business profiles and documents;
   `?id=<profileId>` returns one provider with the full business/owner details and documents;
   `POST {businessProfileId, decision, note?}` decides (`approve|request_changes|reject`).

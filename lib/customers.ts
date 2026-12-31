@@ -1,6 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import crypto from "crypto";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { customers, payments, users } from "@/drizzle/schema";
+import { hashPassword } from "@/lib/auth";
+import { sendGuestLoginPasswordEmail } from "@/lib/email";
 
 /**
  * Creates or updates the admin-visible customer record for a buyer.
@@ -59,6 +62,38 @@ export async function ensureCustomerRecord(input: {
   return created?.id ?? null;
 }
 
+/** Creates a temporary login password for an email buyer who has no password yet. */
+async function issueLoginPassword(email: string, name: string | null): Promise<string | null> {
+  const [row] = await db
+    .select()
+    .from(customers)
+    .where(sql`lower(${customers.email}) = ${email.toLowerCase()}`)
+    .limit(1);
+  if (!row || row.passwordHash || row.status === "suspended") return null;
+  const bytes = crypto.randomBytes(5).toString("hex");
+  const password = `Lum-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}`;
+  const passwordHash = await hashPassword(password);
+  await db
+    .update(customers)
+    .set({
+      name: row.name && row.name !== "Customer" ? row.name : name || row.name || email,
+      passwordHash,
+      mustChangePassword: true,
+      emailVerifiedAt: row.emailVerifiedAt ?? new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(customers.id, row.id));
+  return password;
+}
+
+/** Undoes a login password when the email could not be sent, so a retry can try again. */
+async function clearIssuedLoginPassword(email: string) {
+  await db
+    .update(customers)
+    .set({ passwordHash: null, mustChangePassword: false, updatedAt: new Date() })
+    .where(and(sql`lower(${customers.email}) = ${email.toLowerCase()}`, eq(customers.mustChangePassword, true)));
+}
+
 /** Links the buyer of a succeeded payment to a customer record. */
 export async function linkCustomerForPayment(paymentId: number): Promise<void> {
   const [payment] = await db
@@ -76,12 +111,55 @@ export async function linkCustomerForPayment(paymentId: number): Promise<void> {
 
   const meta = (payment.metadata ?? {}) as Record<string, unknown>;
   const buyerEmail = typeof meta.buyerEmail === "string" ? meta.buyerEmail : null;
+  const buyerName = typeof meta.buyerName === "string" ? meta.buyerName : null;
+  const buyerPhone = typeof meta.buyerPhone === "string" ? meta.buyerPhone : null;
+  const buyerCustomerId = Number(meta.buyerCustomerId);
 
-  await ensureCustomerRecord({
-    userId: payment.userId,
-    name: user?.name || null,
-    email: user?.email || buyerEmail,
-    phone: user?.phone || null,
+  // A signed-in customer account: keep that exact row up to date.
+  if (Number.isInteger(buyerCustomerId) && buyerCustomerId > 0) {
+    const [account] = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.id, buyerCustomerId))
+      .limit(1);
+    if (account) {
+      await db
+        .update(customers)
+        .set({ updatedAt: new Date() })
+        .where(eq(customers.id, account.id));
+      return;
+    }
+  }
+
+  // Email buyers all share one internal user, so link their customer rows by email
+  // instead of by that shared user id.
+  const linkedEmail = (buyerEmail || user?.email || "").trim().toLowerCase();
+  const linkedName = buyerName || user?.name || null;
+  const customerId = await ensureCustomerRecord({
+    userId: buyerEmail ? null : payment.userId,
+    name: linkedName,
+    email: buyerEmail || user?.email || null,
+    phone: buyerPhone || user?.phone || null,
     country: user?.country || null,
   });
+
+  // Booking is paid for: create a login password for an email buyer with no account
+  // password yet, and send it by SMTP. Signed-in customers already have an account.
+  if (customerId && linkedEmail) {
+    const temporaryPassword = await issueLoginPassword(linkedEmail, linkedName);
+    if (temporaryPassword) {
+      try {
+        await sendGuestLoginPasswordEmail({
+          to: linkedEmail,
+          name: linkedName,
+          password: temporaryPassword,
+        });
+      } catch (err) {
+        console.error("Login password email failed:", err);
+        await clearIssuedLoginPassword(linkedEmail).catch((rollbackErr) =>
+          console.error("Login password rollback failed:", rollbackErr),
+        );
+      }
+    }
+  }
 }

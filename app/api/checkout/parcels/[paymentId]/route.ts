@@ -5,6 +5,7 @@ import { payments } from "@/drizzle/schema";
 import { accessTokenMatches } from "@/lib/buyer";
 import { getCurrentUser } from "@/lib/auth-kyb";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { linkCustomerForPayment } from "@/lib/customers";
 import { settlePaychanguPayment } from "@/lib/paychangu";
 import { fulfilParcelShipment, isParcelShipmentPayment, toParcelView } from "@/lib/parcels";
 
@@ -42,6 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ paym
 
     const result = await fulfilParcelShipment(id);
     if (result.parcel) {
+      await linkCustomerForPayment(id).catch((err) => console.error("linkCustomerForPayment failed:", err));
       return NextResponse.json({
         status: "succeeded",
         paymentId: id,

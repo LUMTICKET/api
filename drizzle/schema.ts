@@ -1897,7 +1897,12 @@ export const busTicketInstances = pgTable("bus_ticket_instances", {
    disputes, settings, platform invitations) — mirrors ensure-schema.ts
    ════════════════════════════════════════════════════════════════ */
 
-/** A ticket buyer / platform customer the admin team manages. */
+/**
+ * A ticket buyer / platform customer the admin team manages.
+ * Customers can also create an account here (email code or Google) without
+ * becoming a business user. Guest checkout keeps working without a row here
+ * until the buyer creates an account or a booking links their email.
+ */
 export const customers = pgTable("customers", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
@@ -1906,6 +1911,20 @@ export const customers = pgTable("customers", {
   email: varchar("email", { length: 255 }),
   country: varchar("country", { length: 100 }),
   status: varchar("status", { length: 20 }).notNull().default("active").$type<"active" | "suspended">(),
+  /** Password credential for email sign-in. Guests get a temporary one by email. */
+  passwordHash: text("password_hash"),
+  /** True when the password is temporary (emailed to a guest) and should be changed. */
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
+  /** Google's stable account id (`sub`). */
+  googleId: varchar("google_id", { length: 255 }).unique(),
+  avatar: text("avatar"),
+  /** Set when the customer proved control of their email by code or Google. */
+  emailVerifiedAt: timestamp("email_verified_at", { mode: "date" }),
+  lastLoginAt: timestamp("last_login_at", { mode: "date" }),
+  /** email | google */
+  provider: varchar("provider", { length: 20 }).notNull().default("email").$type<"email" | "google">(),
+  /** Saved preferences from the customer Settings screen. */
+  preferences: jsonb("preferences").$type<Record<string, unknown>>().default({}),
   createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });

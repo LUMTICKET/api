@@ -346,8 +346,22 @@ export async function sendCommissionInvoiceEmail(p: {
  * Sent when someone types their email at checkout. They must enter this code before they can pay, so a
  * ticket can never be bought for (or sent to) an address its owner doesn't control.
  */
-export async function sendBuyerConfirmEmail(p: { to: string; code: string; expiresInMinutes?: number }) {
+export async function sendBuyerConfirmEmail(p: {
+  to: string;
+  code: string;
+  expiresInMinutes?: number;
+  /** Temporary password for a new guest account; lets them sign in after checkout. */
+  temporaryPassword?: string | null;
+}) {
   const minutes = p.expiresInMinutes ?? 10;
+  const passwordBlock = p.temporaryPassword
+    ? `<p style="color:#a3a3a3;font-size:15px;line-height:1.6;margin:0 0 12px;">We also created a Lumticket account for you. Use this temporary password to sign in and see your bookings:</p>
+<p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;letter-spacing:2px;font-weight:700;color:#e5a100;background:#0a0a0a;border:1px solid #262626;border-radius:12px;padding:16px 12px;text-align:center;margin:0 0 12px;">${esc(p.temporaryPassword)}</p>
+<p style="color:#737373;font-size:13px;line-height:1.5;margin:0 0 24px;">After you sign in, Lumticket will ask you to change this password. You can change it now or skip for later.</p>`
+    : "";
+  const passwordText = p.temporaryPassword
+    ? `\n\nWe also created a Lumticket account for you. Your temporary password is ${p.temporaryPassword}. Use it to sign in and see your bookings. Lumticket will ask you to change it after you sign in; you can change it or skip for later.`
+    : "";
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Confirm your email</title></head>
 <body style="margin:0;padding:0;background:#0a0a0a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:40px 20px;"><tr><td align="center">
@@ -355,13 +369,46 @@ export async function sendBuyerConfirmEmail(p: { to: string; code: string; expir
 <h1 style="color:#fafafa;font-size:22px;margin:0 0 12px;">Confirm your email to buy your ticket</h1>
 <p style="color:#a3a3a3;font-size:15px;line-height:1.6;margin:0 0 20px;">Enter this code on Lumticket to confirm this is your email address. Your ticket will be sent here once you've paid.</p>
 <p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;letter-spacing:10px;font-weight:700;color:#f59e0b;background:#0a0a0a;border:1px solid #262626;border-radius:12px;padding:18px 12px;text-align:center;margin:0 0 24px;">${esc(p.code)}</p>
+${passwordBlock}
 <p style="color:#737373;font-size:13px;line-height:1.5;margin:0;">This code expires in ${minutes} minutes. If you didn't try to buy a ticket, ignore this email: nothing will be bought and no ticket will be sent.</p>
 </td></tr></table><p style="color:#404040;font-size:12px;margin-top:20px;">Sent by Lumticket</p></td></tr></table></body></html>`;
   await getTransport().sendMail({
     from: process.env.FROM_EMAIL || "Lumticket <tickets@lumticket.com>",
     to: p.to,
-    subject: `${p.code} is your Lumticket confirmation code`,
-    text: `Your Lumticket confirmation code is ${p.code}. Enter it to confirm your email and buy your ticket. It expires in ${minutes} minutes. If you didn't try to buy a ticket, ignore this email.`,
+    subject: p.temporaryPassword
+      ? `${p.code} is your Lumticket confirmation code — and your temporary password`
+      : `${p.code} is your Lumticket confirmation code`,
+    text: `Your Lumticket confirmation code is ${p.code}. Enter it to confirm your email and buy your ticket. It expires in ${minutes} minutes. If you didn't try to buy a ticket, ignore this email.${passwordText}`,
+    html,
+  });
+}
+
+/**
+ * Sent to someone who booked with an email address and did not sign in.
+ * The system created a customer account with a temporary password so they can
+ * log in later to see their bookings, history and parcel statuses.
+ */
+export async function sendGuestLoginPasswordEmail(p: {
+  to: string;
+  name?: string | null;
+  password: string;
+  signInUrl?: string;
+}) {
+  const baseUrl = (process.env.CUSTOMER_WEB_URL || "http://localhost:3000").replace(/\/$/, "");
+  const signInUrl = p.signInUrl || `${baseUrl}/signin`;
+  const html = simpleEmail(
+    "Your booking is confirmed — your login is ready",
+    `Hi${p.name ? ` <strong style="color:#fafafa;">${esc(p.name)}</strong>` : ""}, your booking is confirmed and paid. We created a Lumticket account for you so you can sign in to view your bookings, tickets, history and parcel statuses.</p>
+<p style="color:#a3a3a3;font-size:15px;line-height:1.6;margin:0 0 12px;">Use this email address and temporary password to sign in:</p>
+<p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;letter-spacing:2px;font-weight:700;color:#e5a100;background:#0a0a0a;border:1px solid #262626;border-radius:12px;padding:16px 12px;text-align:center;margin:0 0 16px;">${esc(p.password)}</p>`,
+    [["Email", p.to]],
+    `Sign in at ${esc(signInUrl)} with this email and temporary password. After you sign in, Lumticket will ask you to change the password. You can change it now or skip for later.`,
+  );
+  await getTransport().sendMail({
+    from: process.env.FROM_EMAIL || "Lumticket <tickets@lumticket.com>",
+    to: p.to,
+    subject: "Your Lumticket booking is confirmed — temporary login password",
+    text: `Hi${p.name ? ` ${p.name}` : ""},\n\nYour Lumticket booking is confirmed and paid. We created an account for you so you can sign in to view your bookings, tickets, history and parcel statuses.\n\nEmail: ${p.to}\nTemporary password: ${p.password}\nSign in: ${signInUrl}\n\nAfter you sign in, Lumticket will ask you to change this password. You can change it now or skip for later.`,
     html,
   });
 }
