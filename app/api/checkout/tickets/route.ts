@@ -9,6 +9,7 @@ import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
 import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail, startPaychanguPayment } from "@/lib/paychangu";
 import type { PurchaseIntent } from "@/lib/purchase";
 import { ticketSaleBlock } from "@/lib/event-tickets";
+import { sellerIsAllowed } from "@/lib/publish-readiness";
 
 const methods = ["tnm", "airtel"] as const;
 const MAX_QTY = 10;
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
       .innerJoin(events, eq(ticketTypes.eventId, events.id))
       .where(eq(ticketTypes.id, ticketTypeId))
       .limit(1);
-    if (!row || row.event.status !== "published" || row.event.salesPaused || row.event.startsAt <= new Date()) {
+    if (!row || row.event.status !== "published" || row.event.salesPaused || row.event.startsAt <= new Date() || !(await sellerIsAllowed(row.event.businessProfileId))) {
       return NextResponse.json({ error: "This ticket is not on sale" }, { status: 404 });
     }
     const saleBlock = ticketSaleBlock(row.ticket, quantity);

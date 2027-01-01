@@ -952,6 +952,7 @@ export type FlightSeatJson = {
   position?: "window" | "middle" | "aisle" | "none";
   exitRow?: boolean;
   extraLegroom?: boolean;
+  blocked?: boolean;
 };
 export type FlightBookingStatus = "confirmed" | "cancelled" | "refunded" | "completed";
 export type FlightPassengerStatus = "booked" | "checked_in" | "boarded" | "cancelled" | "refunded";

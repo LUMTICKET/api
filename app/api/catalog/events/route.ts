@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
       eq(events.status, "published"),
       eq(events.salesPaused, false),
       gt(events.startsAt, new Date()),
+      eq(businessProfiles.isVerified, true),
+      eq(businessProfiles.accountStatus, "active"),
     ];
     if (country) conditions.push(eq(events.countryCode, country));
     if (q) {

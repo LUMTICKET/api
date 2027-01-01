@@ -271,6 +271,7 @@ export function validateAircraftInput(raw: unknown, existing?: FlightAircraftRow
       ...(positionRaw ? { position: positionRaw as FlightSeatJson["position"] } : {}),
       ...(bool(rawSeat.exitRow, false) ? { exitRow: true } : {}),
       ...(bool(rawSeat.extraLegroom, false) ? { extraLegroom: true } : {}),
+      ...(bool(rawSeat.blocked, false) ? { blocked: true } : {}),
     };
   });
 
@@ -279,7 +280,7 @@ export function validateAircraftInput(raw: unknown, existing?: FlightAircraftRow
 
 export function toAircraftView(row: FlightAircraftRow, extra?: Record<string, unknown>) {
   const cabinCounts: Record<string, number> = {};
-  for (const seat of row.seats ?? []) cabinCounts[seat.cabinClass] = (cabinCounts[seat.cabinClass] ?? 0) + 1;
+  for (const seat of (row.seats ?? []).filter((s) => !s.blocked)) cabinCounts[seat.cabinClass] = (cabinCounts[seat.cabinClass] ?? 0) + 1;
   return {
     id: row.id,
     businessProfileId: row.businessProfileId,
@@ -289,7 +290,7 @@ export function toAircraftView(row: FlightAircraftRow, extra?: Record<string, un
     status: row.status,
     seats: row.seats ?? [],
     seatsVersion: row.seatsVersion,
-    capacity: (row.seats ?? []).length,
+    capacity: (row.seats ?? []).filter((s) => !s.blocked).length,
     cabinCounts,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -662,7 +663,7 @@ export function validateFlightInput(
  */
 export function validateFaresAgainstAircraft(fares: NormalizedFlightFare[], aircraft: FlightAircraftRow) {
   const cabinSeats: Record<string, number> = {};
-  for (const seat of aircraft.seats ?? []) cabinSeats[seat.cabinClass] = (cabinSeats[seat.cabinClass] ?? 0) + 1;
+  for (const seat of (aircraft.seats ?? []).filter((s) => !s.blocked)) cabinSeats[seat.cabinClass] = (cabinSeats[seat.cabinClass] ?? 0) + 1;
   const allocated: Record<string, number> = {};
   for (const fare of fares) {
     const available = cabinSeats[fare.cabinClass] ?? 0;
@@ -1181,7 +1182,7 @@ export async function fulfilFlightBooking(paymentId: number): Promise<FlightFulf
           .where(and(eq(flightPassengers.flightId, flight.id), sql`${flightPassengers.seatNumber} IS NOT NULL`));
         const usedSet = new Set(used.map((row) => (row.seatNumber ?? "").toUpperCase()));
         const free = (aircraft.seats ?? [])
-          .filter((seat) => seat.cabinClass === fare.cabinClass && !usedSet.has(seat.seatNumber.toUpperCase()))
+          .filter((seat) => !seat.blocked && seat.cabinClass === fare.cabinClass && !usedSet.has(seat.seatNumber.toUpperCase()))
           .sort((a, b) => a.row - b.row || a.column.localeCompare(b.column))
           .slice(0, intent.passengers.length)
           .map((seat) => seat.seatNumber);

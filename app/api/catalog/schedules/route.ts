@@ -46,6 +46,8 @@ export async function GET(req: NextRequest) {
         and(
           eq(schedules.routeId, routeId),
           eq(busRoutes.isPublished, true),
+          eq(businessProfiles.isVerified, true),
+      eq(businessProfiles.accountStatus, "active"),
           eq(schedules.status, "published"),
           gt(schedules.departureAt, new Date()),
           gt(schedules.seatsTotal, 0),

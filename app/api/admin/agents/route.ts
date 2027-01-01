@@ -6,7 +6,6 @@ import { agents, retailChannels, users } from "@/drizzle/schema";
 import { createPlatformAudit, getPlatformUser } from "@/lib/admin";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { hashPassword, isValidEmail, isValidPhone, normalizePhone } from "@/lib/auth";
-import { normalizeMsisdn } from "@/lib/paychangu";
 import { sendAgentCredentialsEmail } from "@/lib/email";
 import { parseId } from "@/lib/ownership";
 import { channelTypeLabel } from "@/lib/admin-labels";
@@ -134,8 +133,8 @@ export async function POST(req: NextRequest) {
     if (!rawPhone) {
       return NextResponse.json({ error: "Enter the agent transaction number (mobile money number)" }, { status: 400 });
     }
-    if (!isValidPhone(rawPhone) || !normalizeMsisdn(rawPhone)) {
-      return NextResponse.json({ error: "Enter a complete mobile money number, for example +265 999 123 456" }, { status: 400 });
+    if (!isValidPhone(rawPhone)) {
+      return NextResponse.json({ error: "Enter a valid phone number" }, { status: 400 });
     }
     const phone = normalizePhone(rawPhone);
 
@@ -332,8 +331,8 @@ export async function PATCH(req: NextRequest) {
 
     if (body.phone !== undefined) {
       const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
-      if (rawPhone && (!isValidPhone(rawPhone) || !normalizeMsisdn(rawPhone))) {
-        return NextResponse.json({ error: "Enter a complete mobile money number, for example +265 999 123 456" }, { status: 400 });
+      if (rawPhone && !isValidPhone(rawPhone)) {
+        return NextResponse.json({ error: "Enter a valid phone number" }, { status: 400 });
       }
       const phone = rawPhone ? normalizePhone(rawPhone) : null;
       if (phone) {

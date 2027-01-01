@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     const q = searchParams.get("q")?.trim();
     const date = searchParams.get("date")?.trim();
 
-    const conditions = [eq(busRoutes.isPublished, true)];
+    const conditions = [eq(busRoutes.isPublished, true), eq(businessProfiles.isVerified, true), eq(businessProfiles.accountStatus, "active")];
     if (origin) conditions.push(ilike(busRoutes.origin, `%${origin}%`));
     if (destination) conditions.push(ilike(busRoutes.destination, `%${destination}%`));
     if (q) {

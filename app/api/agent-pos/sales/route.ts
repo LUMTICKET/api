@@ -11,6 +11,7 @@ import { getSeatState, parseSeatLabels } from "@/lib/bus-seats";
 import { ticketSaleBlock } from "@/lib/event-tickets";
 import type { BusPurchaseIntent, PurchaseIntent } from "@/lib/purchase";
 import { busRoutes, businessProfiles, parcelServices, schedules } from "@/drizzle/schema";
+import { sellerIsAllowed } from "@/lib/publish-readiness";
 import { ParcelError, parcelServiceHasCapacity, prepareParcelShipment, type ParcelShipmentIntent } from "@/lib/parcels";
 
 const methods = ["tnm", "airtel"] as const;
@@ -155,7 +156,7 @@ export async function POST(req: NextRequest) {
         .innerJoin(businessProfiles, eq(busRoutes.businessProfileId, businessProfiles.id))
         .where(eq(schedules.id, scheduleId))
         .limit(1);
-      if (!row || !row.route.isPublished || row.schedule.status !== "published" || row.schedule.departureAt <= new Date()) {
+      if (!row || !row.route.isPublished || row.schedule.status !== "published" || row.schedule.departureAt <= new Date() || !(await sellerIsAllowed(row.route.businessProfileId))) {
         return NextResponse.json({ error: "This departure is no longer on sale" }, { status: 404 });
       }
       if (row.route.currency.toUpperCase() !== "MWK") return NextResponse.json({ error: "Only MWK is supported" }, { status: 400 });
@@ -262,7 +263,7 @@ export async function POST(req: NextRequest) {
         .innerJoin(events, eq(ticketTypes.eventId, events.id))
         .where(eq(ticketTypes.id, ticketTypeId))
         .limit(1);
-      if (!row || row.event.status !== "published" || row.event.salesPaused || row.event.startsAt <= new Date()) {
+      if (!row || row.event.status !== "published" || row.event.salesPaused || row.event.startsAt <= new Date() || !(await sellerIsAllowed(row.event.businessProfileId))) {
         return NextResponse.json({ error: "This ticket is not on sale" }, { status: 404 });
       }
       const saleBlock = ticketSaleBlock(row.ticket, quantity);

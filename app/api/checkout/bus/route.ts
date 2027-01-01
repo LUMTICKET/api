@@ -9,6 +9,7 @@ import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
 import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail, startPaychanguPayment } from "@/lib/paychangu";
 import { getSeatState, parseSeatLabels, SEAT_HOLD_MINUTES } from "@/lib/bus-seats";
 import type { BusPurchaseIntent } from "@/lib/purchase";
+import { sellerIsAllowed } from "@/lib/publish-readiness";
 
 const methods = ["tnm", "airtel"] as const;
 
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
       .innerJoin(businessProfiles, eq(busRoutes.businessProfileId, businessProfiles.id))
       .where(eq(schedules.id, scheduleId))
       .limit(1);
-    if (!row || !row.route.isPublished || row.schedule.status !== "published" || row.schedule.departureAt <= new Date()) {
+    if (!row || !row.route.isPublished || row.schedule.status !== "published" || row.schedule.departureAt <= new Date() || !(await sellerIsAllowed(row.route.businessProfileId))) {
       return NextResponse.json({ error: "This departure is no longer on sale" }, { status: 404 });
     }
     if (row.route.currency.toUpperCase() !== "MWK") {
