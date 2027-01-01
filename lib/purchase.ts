@@ -176,17 +176,22 @@ export async function fulfilBusPurchase(paymentId: number): Promise<Fulfilment> 
     }
 
     const [user] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, payment.userId)).limit(1);
+    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
+    const passengerName = typeof meta.passengerName === "string" ? meta.passengerName.trim() : "";
+    const buyerName = typeof meta.buyerName === "string" ? meta.buyerName.trim() : "";
     const reference = `LMT-BUS-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
 
     const [busBooking] = await tx.insert(busBookings).values({
       businessProfileId: row.schedule.businessProfileId,
       reference,
-      customerName: ((payment.metadata as Record<string, unknown> | null)?.buyerEmail as string | undefined) || user?.name || user?.email || "Online customer",
+      customerName: passengerName || ((meta.buyerEmail as string | undefined) || buyerName || user?.name || user?.email || "Online customer"),
       scheduleId: intent.scheduleId,
       seats: intent.seats,
       amount: payment.amount,
       currency: payment.currency,
-      channel: "online",
+      channel: meta.agentPos ? "agent" : "online",
+      paymentStatus: "paid",
+      contactPhone: typeof meta.buyerPhone === "string" ? meta.buyerPhone : null,
       status: "confirmed",
     }).returning({ id: busBookings.id });
     for (const seat of intent.seats) {

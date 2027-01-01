@@ -200,6 +200,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Agent login: email + auto-created password. No Business ID (not a business).
+      // Two-factor is off so the agent signs in to the Agent POS with the emailed password.
       const [account] = await tx
         .insert(users)
         .values({
@@ -208,6 +209,7 @@ export async function POST(req: NextRequest) {
           password: passwordHash,
           name,
           isInBusiness: false,
+          twoFactorEnabled: false,
         })
         .returning();
 
@@ -262,7 +264,7 @@ export async function POST(req: NextRequest) {
         emailTo: email,
         emailError,
         message: emailSent
-          ? `Agent ${name} added. The login password was sent to ${email}.`
+          ? `Agent ${name} added. The Agent POS login password was sent to ${email}.`
           : `Agent ${name} added, but the password email to ${email} failed: ${emailError}`,
       },
       { status: 201 }

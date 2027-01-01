@@ -479,9 +479,11 @@ export async function sendAgentCredentialsEmail(p: {
   channelName?: string | null;
   location?: string | null;
 }) {
+  const posUrl = `${(process.env.AGENT_POS_URL || "https://pos.lumticket.com").replace(/\/$/, "")}/login`;
   const rows: [string, string][] = [["Email", p.to]];
   if (p.channelName) rows.push(["POS counter", p.channelName]);
   if (p.location) rows.push(["Location", p.location]);
+  rows.push(["Agent POS sign in", posUrl]);
   const html = simpleEmail(
     "Your agent account is ready",
     `Hi <strong style="color:#fafafa;">${esc(p.name)}</strong>, an agent account was created for you on Lumticket. Sign in with this email address and the password below:</p>
@@ -494,7 +496,7 @@ export async function sendAgentCredentialsEmail(p: {
     from: process.env.FROM_EMAIL || "Lumticket <no-reply@lumticket.com>",
     to: p.to,
     subject: "Your Lumticket agent account and password",
-    text: `Hi ${p.name},\n\nAn agent account was created for you on Lumticket.\n\nEmail: ${p.to}${p.channelName ? `\nPOS counter: ${p.channelName}` : ""}${p.location ? `\nLocation: ${p.location}` : ""}\nPassword: ${p.password}\n\nSign in with this email and password. Keep it private and change it after you sign in.`,
+    text: `Hi ${p.name},\n\nAn agent account was created for you on Lumticket.\n\nEmail: ${p.to}${p.channelName ? `\nPOS counter: ${p.channelName}` : ""}${p.location ? `\nLocation: ${p.location}` : ""}\nPassword: ${p.password}\n\nSign in to the Agent POS (${posUrl}) with this email and password. Keep it private and change it after you sign in.`,
     html,
   });
 }

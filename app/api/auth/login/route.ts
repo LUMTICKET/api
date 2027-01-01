@@ -12,6 +12,7 @@ import {
   inactiveBusinessTypeMessage,
 } from "@/lib/business-types";
 import { createTwoFactorChallenge } from "@/lib/two-factor";
+import { agentLoginBlock } from "@/lib/agent-pos";
 
 /**
  * POST /api/auth/login
@@ -52,6 +53,12 @@ export async function POST(req: NextRequest) {
     const valid = await comparePassword(password, user.password);
     if (!valid) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+    }
+
+    // A suspended agent cannot sign in to the Agent POS.
+    const agentBlock = await agentLoginBlock(user.id, user.email).catch(() => null);
+    if (agentBlock) {
+      return NextResponse.json({ error: agentBlock, code: "AGENT_SUSPENDED" }, { status: 403 });
     }
 
     const inactiveType = await getInactiveBusinessTypeForUser(user.id);
