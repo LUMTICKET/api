@@ -1,20 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { payments } from "@/drizzle/schema";
+import { bookings, payments } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { getCurrentAgent } from "@/lib/agent-pos";
 import { fulfilTicketPurchase, readAnyIntent } from "@/lib/purchase";
 import { settlePaychanguPayment } from "@/lib/paychangu";
 import { sendOrganiserPayout } from "@/lib/payouts";
 import { emailTicketForPayment } from "@/lib/ticket-email";
+import { fulfilParcelShipment, isParcelShipmentPayment, toParcelView } from "@/lib/parcels";
+import { linkCustomerForPayment } from "@/lib/customers";
 
 /**
  * GET /api/agent-pos/sales/:paymentId — the agent polls a sale they started.
  * Asks PayChangu itself, then turns a paid sale into one booking and ticket(s).
+ * Parcel sales follow the customer parcel flow: the shipment is created and its
+ * tracking reference (the printed parcel ticket) is returned.
  * -> { status: "pending" | "failed" }
  * -> { status: "succeeded", booking, tickets }
- * -> { status: "succeeded", problem: "sold-out" }
+ * -> { status: "succeeded", booking, parcel }
+ * -> { status: "succeeded", problem: "sold-out" | "capacity" | ... }
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ paymentId: string }> }) {
   try {
@@ -26,7 +31,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ paym
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
     let [payment] = await db.select().from(payments).where(eq(payments.id, id)).limit(1);
-    if (!payment || !readAnyIntent(payment.metadata) || payment.userId !== who.actor.user.id) {
+    const isParcel = Boolean(payment && isParcelShipmentPayment(payment.metadata));
+    if (!payment || (!isParcel && !readAnyIntent(payment.metadata)) || payment.userId !== who.actor.user.id) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
@@ -36,6 +42,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ paym
     }
 
     if (payment.status !== "succeeded") return NextResponse.json({ status: payment.status });
+
+    if (isParcel) {
+      const parcelResult = await fulfilParcelShipment(payment.id);
+      if (parcelResult.parcel) {
+        await linkCustomerForPayment(payment.id).catch((err) => console.error("linkCustomerForPayment failed:", err));
+        const bookingRef = `PARCEL-${parcelResult.parcel.reference}`;
+        const [parcelBooking] = await db.select().from(bookings).where(eq(bookings.reference, bookingRef)).limit(1);
+        return NextResponse.json({
+          status: "succeeded",
+          booking: parcelBooking ?? { reference: bookingRef, title: `Parcel ${parcelResult.parcel.origin} to ${parcelResult.parcel.destination}`, amount: parcelResult.parcel.amount, currency: parcelResult.parcel.currency, scheduledFor: parcelResult.parcel.pickupDate ?? parcelResult.parcel.createdAt, detail: parcelResult.parcel.itemDescription ?? null },
+          parcel: toParcelView(parcelResult.parcel, { trackingUrl: `/api/parcels/${parcelResult.parcel.reference}/tracking` }),
+          tickets: [{ reference: parcelResult.parcel.reference }],
+        });
+      }
+      return NextResponse.json({ status: "succeeded", problem: parcelResult.problem });
+    }
 
     const result = await fulfilTicketPurchase(payment.id);
     if (result.booking) {

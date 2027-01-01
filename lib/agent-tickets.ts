@@ -1,8 +1,9 @@
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { bookings, events, payments, schedules, vehicles } from "@/drizzle/schema";
+import { bookings, events, parcels, payments, schedules, vehicles } from "@/drizzle/schema";
 import { decodeDataUrl } from "@/lib/poster";
 import { readBusIntent, readIntent } from "@/lib/purchase";
+import { isParcelShipmentPayment } from "@/lib/parcels";
 import type { TicketData } from "@/lib/ticket-image";
 
 const money = (n: number, currency: string) => `${currency} ${n.toLocaleString("en-US")}`;
@@ -21,8 +22,17 @@ function storedPhoto(value?: string | null) {
 export async function buildAgentTickets(reference: string, userId: number, paymentId?: number) {
   const where = paymentId ? eq(bookings.paymentId, paymentId) : eq(bookings.reference, reference);
   const [booking] = await db.select().from(bookings).where(where).limit(1);
-  if (!booking || booking.userId !== userId || !booking.paymentId) return null;
-  const [payment] = await db.select().from(payments).where(eq(payments.id, booking.paymentId)).limit(1);
+  if (!booking || booking.userId !== userId) return null;
+
+  // A parcel sale creates a "PARCEL-..." booking without a payment_id. Find its payment through the parcel.
+  let paidBy = booking.paymentId;
+  if (!paidBy && booking.kind === "parcel") {
+    const parcelRef = booking.reference.replace(/^PARCEL-/, "");
+    const [parcel] = await db.select({ paymentId: parcels.paymentId }).from(parcels).where(eq(parcels.reference, parcelRef)).limit(1);
+    paidBy = parcel?.paymentId ?? null;
+  }
+  if (!paidBy) return null;
+  const [payment] = await db.select().from(payments).where(eq(payments.id, paidBy)).limit(1);
   if (!payment || payment.status !== "succeeded") return null;
 
   const out: { reference: string; seat?: string; data: TicketData }[] = [];
@@ -30,7 +40,30 @@ export async function buildAgentTickets(reference: string, userId: number, payme
   const busIntent = readBusIntent(payment.metadata);
   const evIntent = readIntent(payment.metadata);
 
-  if (busIntent) {
+  if (isParcelShipmentPayment(payment.metadata)) {
+    const [parcel] = await db.select().from(parcels).where(eq(parcels.paymentId, payment.id)).limit(1);
+    if (parcel) {
+      const meta = (payment.metadata ?? {}) as Record<string, unknown>;
+      const intent = meta.intent as { serviceName?: string } | undefined;
+      const weight = parcel.weightKg ? `${Number(parcel.weightKg)} kg` : `${booking.quantity} parcel`;
+      out.push({
+        reference: parcel.reference,
+        data: {
+          group: "Parcels",
+          title: `${parcel.origin} → ${parcel.destination}`,
+          subtitle: intent?.serviceName ?? booking.detail ?? undefined,
+          place: parcel.recipientName ? `To ${parcel.recipientName}` : parcel.destination,
+          when: when(parcel.pickupDate ?? parcel.createdAt),
+          quantity: 1,
+          admitLabel: "Weight",
+          admitText: weight,
+          scanText: "Scan to track this parcel",
+          total,
+          reference: parcel.reference,
+        },
+      });
+    }
+  } else if (busIntent) {
     const [trip] = await db
       .select({ image: schedules.image, vehicleId: schedules.vehicleId })
       .from(schedules)

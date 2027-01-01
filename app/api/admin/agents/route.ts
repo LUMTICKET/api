@@ -69,13 +69,19 @@ export async function GET(req: NextRequest) {
       channel_kind: string | null;
       channel_location: string | null;
       channel_city: string | null;
+      funds_total: string;
+      sales_total: string;
     }>(sql`
       SELECT a."id", a."user_id", a."channel_id", a."name", a."email", a."phone",
         COALESCE(NULLIF(a."location", ''), rc."location") AS location,
         COALESCE(NULLIF(a."city", ''), rc."city") AS city,
         a."status", a."created_at",
         rc."name" AS channel_name, rc."kind" AS channel_kind,
-        rc."location" AS channel_location, rc."city" AS channel_city
+        rc."location" AS channel_location, rc."city" AS channel_city,
+        COALESCE((SELECT SUM(f."amount") FROM "agent_funds" f WHERE f."agent_id" = a."id"), 0)::text AS funds_total,
+        COALESCE((SELECT SUM(p."amount") FROM "payments" p
+          WHERE p."status" = 'succeeded'
+            AND p."metadata" -> 'agentPos' ->> 'agentId' = a."id"::text), 0)::text AS sales_total
       FROM "agents" a
       LEFT JOIN "retail_channels" rc ON rc."id" = a."channel_id"
       ORDER BY a."created_at" DESC
@@ -96,6 +102,9 @@ export async function GET(req: NextRequest) {
         rawStatus: r.status,
         channelName: r.channel_name ?? "",
         channelType: r.channel_kind ? channelTypeLabel(r.channel_kind) : "",
+        fundsTotal: Number(r.funds_total ?? 0),
+        salesTotal: Number(r.sales_total ?? 0),
+        balance: Number(r.funds_total ?? 0) - Number(r.sales_total ?? 0),
         createdAt: r.created_at,
       })),
     });

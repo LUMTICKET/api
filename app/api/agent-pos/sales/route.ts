@@ -10,7 +10,8 @@ import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail
 import { getSeatState, parseSeatLabels } from "@/lib/bus-seats";
 import { ticketSaleBlock } from "@/lib/event-tickets";
 import type { BusPurchaseIntent, PurchaseIntent } from "@/lib/purchase";
-import { busRoutes, businessProfiles, schedules } from "@/drizzle/schema";
+import { busRoutes, businessProfiles, parcelServices, schedules } from "@/drizzle/schema";
+import { ParcelError, parcelServiceHasCapacity, prepareParcelShipment, type ParcelShipmentIntent } from "@/lib/parcels";
 
 const methods = ["tnm", "airtel"] as const;
 const MAX_QTY = 10;
@@ -49,8 +50,9 @@ export async function GET(req: NextRequest) {
         p."id" AS payment_id, p."status" AS payment_status, p."method" AS payment_method,
         p."reference" AS payment_ref
       FROM "bookings" b
-      LEFT JOIN "payments" p ON p."id" = b."payment_id"
-      WHERE b."user_id" = ${result.actor.user.id} AND b."kind" IN ('bus', 'event')
+      LEFT JOIN "parcels" pc ON b."kind" = 'parcel' AND ('PARCEL-' || pc."reference") = b."reference"
+      LEFT JOIN "payments" p ON p."id" = COALESCE(b."payment_id", pc."payment_id")
+      WHERE b."user_id" = ${result.actor.user.id} AND b."kind" IN ('bus', 'event', 'parcel')
       ORDER BY b."created_at" DESC
       LIMIT 100
     `);
@@ -86,6 +88,12 @@ export async function GET(req: NextRequest) {
  *
  * Body (bus):   { kind: "bus", scheduleId, seats: ["1","2"], passengerName, phone, method: tnm|airtel }
  * Body (event): { kind: "event", ticketTypeId, quantity, passengerName, phone, method: tnm|airtel }
+ * Body (parcel): { kind: "parcel", serviceId, senderName, senderPhone, recipientName, recipientPhone,
+ *                 origin, destination, deliveryAddress, category, weightKg, declaredValue?, pickupType?,
+ *                 pickupAddress?, distanceKm?, addHandling?, insured?, itemDescription?, ... , phone, method }
+ *   Same parcel flow as the customer website: the server checks capacity and quotes the price,
+ *   charges PayChangu into the operator's merchant account, and creates the shipment after payment.
+ *   The POS prints the parcel ticket (tracking reference + QR).
  * Returns the pending payment; poll GET /api/agent-pos/sales/:paymentId.
  */
 export async function POST(req: NextRequest) {
@@ -97,11 +105,13 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => null);
     const kind = String(body?.kind ?? "").trim();
-    const passengerName = String(body?.passengerName ?? "").trim().slice(0, 200);
+    const passengerName = String(body?.passengerName ?? body?.senderName ?? "").trim().slice(0, 200);
     const method = body?.method ?? "tnm";
     const phone = normalizeMsisdn(body?.phone);
 
-    if (!passengerName) return NextResponse.json({ error: "Enter the passenger or customer name" }, { status: 400 });
+    if (kind !== "parcel" && !passengerName) {
+      return NextResponse.json({ error: "Enter the passenger or customer name" }, { status: 400 });
+    }
     if (!methods.includes(method)) return NextResponse.json({ error: "method must be tnm or airtel" }, { status: 400 });
     if (!phone) {
       return NextResponse.json({ error: "Enter a valid Malawian mobile money number, e.g. 0999 123 456" }, { status: 400 });
@@ -310,7 +320,123 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ error: "kind must be bus or event" }, { status: 400 });
+    if (kind === "parcel") {
+      const serviceId = Number(body?.serviceId);
+      if (!Number.isInteger(serviceId) || serviceId <= 0) {
+        return NextResponse.json({ error: "serviceId is required" }, { status: 400 });
+      }
+      const [service] = await db.select().from(parcelServices).where(eq(parcelServices.id, serviceId)).limit(1);
+      if (!service || service.status !== "published") {
+        return NextResponse.json({ error: "This parcel service is not available right now" }, { status: 404 });
+      }
+      if (service.currency.toUpperCase() !== "MWK") {
+        return NextResponse.json({ error: "Only MWK parcel services can be paid right now" }, { status: 400 });
+      }
+      if (!(await parcelServiceHasCapacity(service))) {
+        return NextResponse.json({ error: "This service has reached its capacity for today" }, { status: 409 });
+      }
+
+      let prepared;
+      try {
+        prepared = prepareParcelShipment(service, body);
+      } catch (err) {
+        if (err instanceof ParcelError) return NextResponse.json({ error: err.message }, { status: err.status });
+        throw err;
+      }
+      const { shipment, quote } = prepared;
+
+      const merchant = await resolveMerchantAccount(service.businessProfileId);
+      if (merchant.mode !== "business" || !merchant.secretKey) {
+        return NextResponse.json({ error: SELLER_PAYMENT_NOT_SET }, { status: 400 });
+      }
+
+      const intent: ParcelShipmentIntent = {
+        kind: "parcel-shipment",
+        serviceId: service.id,
+        businessProfileId: service.businessProfileId,
+        serviceName: service.name,
+        shipment,
+        quote,
+      };
+      const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
+      const narrative = `${service.name}: ${shipment.origin} to ${shipment.destination}`.slice(0, 100);
+      const parcelMeta = {
+        agentPos: { agentId: agent.id, agentEmail: agent.email, channelId: channel?.id ?? agent.channelId ?? null, channelName: channel?.name ?? null },
+        passengerName: shipment.senderName,
+        buyerName: shipment.senderName,
+        buyerPhone: shipment.senderPhone,
+        recipientName: shipment.recipientName,
+        recipientPhone: shipment.recipientPhone,
+      };
+      const metadata = {
+        paymentType: "parcel-shipment",
+        intent,
+        collection: "business" as const,
+        buyerEmail: agent.email,
+        ...parcelMeta,
+      };
+
+      const [payment] = await db
+        .insert(payments)
+        .values({
+          businessProfileId: service.businessProfileId,
+          userId: user.id,
+          provider: PAYMENT_PROVIDER,
+          method,
+          amount: quote.total,
+          currency: "MWK",
+          status: "pending",
+          reference,
+          metadata,
+        })
+        .returning();
+
+      try {
+        const r = await startPaychanguPayment({
+          paymentId: payment.id,
+          reference,
+          method,
+          phone,
+          amount: quote.total,
+          title: `${service.name} parcel`.slice(0, 60),
+          description: narrative,
+          email: agent.email,
+          name: shipment.senderName,
+          baseMetadata: metadata,
+          audience: "buyer",
+          secretKey: merchant.secretKey,
+        });
+        return NextResponse.json(
+          {
+            paymentId: payment.id,
+            provider: PAYMENT_PROVIDER,
+            status: "pending",
+            amount: quote.total,
+            currency: "MWK",
+            quote,
+            serviceName: service.name,
+            ...(r.flow ? { flow: r.flow } : {}),
+          },
+          { status: 201 },
+        );
+      } catch (err) {
+        await db
+          .update(payments)
+          .set({ status: "failed", metadata: { ...metadata, initiationError: err instanceof PaychanguError ? err.body : String(err) }, updatedAt: new Date() })
+          .where(eq(payments.id, payment.id));
+        if (err instanceof PaychanguError) {
+          console.error("PayChangu rejected agent parcel payment:", err.status, err.body);
+          return NextResponse.json(
+            { error: paychanguErrorDetail(err.body) ?? "PayChangu could not start the payment", paymentId: payment.id, providerStatus: err.status },
+            { status: err.status >= 400 && err.status < 500 ? 400 : 502 },
+          );
+        }
+        console.error("Agent parcel checkout initiation error:", err);
+        return NextResponse.json({ error: "Could not start the payment. Please try again.", paymentId: payment.id }, { status: 502 });
+      }
+    }
+
+    return NextResponse.json({ error: "kind must be bus, event or parcel" }, { status: 400 });
   } catch (err) {
     console.error("Agent POS sale error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

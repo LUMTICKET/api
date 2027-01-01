@@ -18,6 +18,11 @@ export type TicketData = {
   /** Number of tickets (events) — ignored when `seats` is set. */
   quantity: number;
   seats?: string[];
+  /** Label and value shown instead of "Admits" (for parcels, e.g. "Weight" / "2.5 kg"). */
+  admitLabel?: string;
+  admitText?: string;
+  /** Text under the QR code. Defaults to the ticket wording. */
+  scanText?: string;
   /** Pre-formatted total, e.g. "MWK 15,000". */
   total: string;
   /** The booking reference. It is exactly what the QR code holds. */
@@ -82,8 +87,12 @@ export function buildTicketSvg(t: TicketData, layout: TicketLayout, qr: QrPath):
   const W = tall ? 360 : 900;
   const H = tall ? (hasPhoto ? 790 : 660) : 300;
   const SPLIT = tall ? (hasPhoto ? 570 : 440) : 650;
-  const seatsLabel = t.seats?.length ? (t.seats.length > 1 ? "Seats" : "Seat") : "Admits";
-  const admits = t.seats?.length ? t.seats.join(", ") : `${t.quantity} ${t.quantity > 1 ? "tickets" : "ticket"}`;
+  const seatsLabel = t.seats?.length
+    ? t.seats.length > 1 ? "Seats" : "Seat"
+    : (t.admitLabel ?? "Admits");
+  const admits = t.seats?.length
+    ? t.seats.join(", ")
+    : (t.admitText ?? `${t.quantity} ${t.quantity > 1 ? "tickets" : "ticket"}`);
   const sub = t.subtitle ?? "";
 
   const brand = (x: number, y: number) =>
@@ -162,7 +171,7 @@ export function buildTicketSvg(t: TicketData, layout: TicketLayout, qr: QrPath):
     `<rect width="${qrSize}" height="${qrSize}" rx="${qrSize * 0.07}" fill="#fff" stroke="${GOLD}" stroke-opacity="0.4"/>` +
     `<g transform="translate(${2 * cell} ${2 * cell}) scale(${cell})"><path d="${qr.d}" fill="${NAVY}" shape-rendering="crispEdges"/></g></g>` +
     text(t.reference, { x: cx, y: refY, size: tall ? 15 : 14, fill: NAVY, weight: 800, anchor: "middle", spacing: 0.6 }) +
-    text("Scan at boarding or entry", { x: cx, y: refY + (tall ? 20 : 18), size: 11, fill: "#788394", weight: 600, anchor: "middle" });
+    text(t.scanText ?? "Scan at boarding or entry", { x: cx, y: refY + (tall ? 20 : 18), size: 11, fill: "#788394", weight: 600, anchor: "middle" });
   if (!tall) {
     stub +=
       `<line x1="680" y1="244" x2="870" y2="244" stroke="${NAVY}" stroke-opacity="0.14" stroke-dasharray="3 5"/>` +

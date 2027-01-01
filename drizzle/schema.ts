@@ -1978,6 +1978,20 @@ export const agents = pgTable("agents", {
   updatedAt: timestamp("updated_at", { mode: "date" }).defaultNow().notNull(),
 });
 
+/** Money given to an agent (for the agent's mobile money number). Balance = funds minus agent sales. */
+export const agentFunds = pgTable("agent_funds", {
+  id: serial("id").primaryKey(),
+  agentId: integer("agent_id")
+    .notNull()
+    .references(() => agents.id, { onDelete: "cascade" }),
+  amount: integer("amount").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("MWK"),
+  note: text("note"),
+  reference: varchar("reference", { length: 64 }).notNull().unique(),
+  recordedBy: varchar("recorded_by", { length: 255 }),
+  createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+});
+
 /** Customer disputes escalated to the platform. */
 export const disputes = pgTable("disputes", {
   id: serial("id").primaryKey(),
