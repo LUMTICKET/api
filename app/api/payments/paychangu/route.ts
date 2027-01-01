@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { events, payments } from "@/drizzle/schema";
 import { getCurrentUser } from "@/lib/auth-kyb";
 import { publishingFeeMwk } from "@/lib/fees";
 import { getManagedProfile } from "@/lib/ownership";
+import { publishBlockers } from "@/lib/publish-readiness";
 import {
   normalizeMsisdn,
   PAYMENT_PROVIDER,
@@ -55,23 +56,48 @@ export async function POST(req: NextRequest) {
     const profile = await getManagedProfile(businessProfileId, user.ownerId);
     if (!profile) return NextResponse.json({ error: "You need to be the owner or an admin of this business to pay the publishing fee." }, { status: 403 });
 
+    const blockers = await publishBlockers(profile);
+    if (blockers.length) return NextResponse.json({ error: blockers.join(" "), issues: blockers }, { status: 403 });
+
     const reference = `LT${crypto.randomBytes(8).toString("hex").toUpperCase()}`; // 18 chars, unique per payment
     const narrative = String(body?.description ?? "Event publishing fee").slice(0, 100);
 
-    const [payment] = await db
-      .insert(payments)
-      .values({
-        businessProfileId: profile.id,
-        userId: user.id,
-        provider: PAYMENT_PROVIDER,
-        method,
-        amount,
-        currency: "MWK",
-        status: "pending",
-        reference,
-        metadata: { paymentType: "publishing-fee", collection: "platform" },
-      })
-      .returning();
+    // Never charge twice: hand back an unused paid fee, or a prompt still waiting on the phone.
+    const findOpenFee = async (tx: Pick<typeof db, "select">) =>
+      (await tx.select().from(payments).where(and(
+        eq(payments.businessProfileId, profile.id),
+        eq(payments.provider, PAYMENT_PROVIDER),
+        sql`${payments.metadata}->>'paymentType' = 'publishing-fee'`,
+        sql`NOT (${payments.metadata} ?| array['service','usedFor','usedForEventId','usedForScheduleId','reversed'])`,
+        sql`NOT EXISTS (SELECT 1 FROM events WHERE events.payment_id = ${payments.id})`,
+        sql`((${payments.status} = 'succeeded' AND ${payments.amount} >= ${amount}) OR (${payments.status} = 'pending' AND ${payments.createdAt} > now() - interval '15 minutes'))`,
+      )).orderBy(desc(payments.id)).limit(1))[0];
+
+    const earlier = await findOpenFee(db);
+    if (earlier?.status === "pending") await settlePaychanguPayment(earlier.id);
+
+    // The lock makes two quick taps (or two team members) share one charge.
+    const { payment, reused } = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(727001, ${profile.id})`);
+      const open = await findOpenFee(tx);
+      if (open) return { payment: open, reused: true };
+      const [created] = await tx
+        .insert(payments)
+        .values({
+          businessProfileId: profile.id,
+          userId: user.id,
+          provider: PAYMENT_PROVIDER,
+          method,
+          amount,
+          currency: "MWK",
+          status: "pending",
+          reference,
+          metadata: { paymentType: "publishing-fee", collection: "platform" },
+        })
+        .returning();
+      return { payment: created, reused: false };
+    });
+    if (reused) return NextResponse.json({ ...payment, flow: "mobile-money", reused: true });
 
     try {
       const r = await startPaychanguPayment({
@@ -91,7 +117,7 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       await db
         .update(payments)
-        .set({ status: "failed", metadata: { initiationError: err instanceof PaychanguError ? err.body : String(err) }, updatedAt: new Date() })
+        .set({ status: "failed", metadata: { paymentType: "publishing-fee", collection: "platform", initiationError: err instanceof PaychanguError ? err.body : String(err) }, updatedAt: new Date() })
         .where(eq(payments.id, payment.id));
       if (err instanceof PaychanguError) {
         // Safe setup hints (never the key itself) so a rejection is easy to diagnose in the Vercel logs.

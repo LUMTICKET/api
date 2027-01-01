@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
         .innerJoin(businessProfiles, eq(busRoutes.businessProfileId, businessProfiles.id))
         .where(eq(schedules.id, scheduleId))
         .limit(1);
-      if (!row || !row.route.isPublished || (row.schedule.status !== "scheduled" && row.schedule.status !== "published") || row.schedule.departureAt <= new Date()) {
+      if (!row || !row.route.isPublished || row.schedule.status !== "published" || row.schedule.departureAt <= new Date()) {
         return NextResponse.json({ error: "This departure is no longer on sale" }, { status: 404 });
       }
       if (row.route.currency.toUpperCase() !== "MWK") return NextResponse.json({ error: "Only MWK is supported" }, { status: 400 });

@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     }
     if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
       conditions.push(
-        sql`EXISTS (SELECT 1 FROM "schedules" s WHERE s."route_id" = ${busRoutes.id} AND s."status" IN ('scheduled', 'published') AND (s."departure_at" AT TIME ZONE 'Africa/Blantyre')::date = ${date}::date)`
+        sql`EXISTS (SELECT 1 FROM "schedules" s WHERE s."route_id" = ${busRoutes.id} AND s."status" = 'published' AND (s."departure_at" AT TIME ZONE 'Africa/Blantyre')::date = ${date}::date)`
       );
     }
 
@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
         .where(
           and(
             inArray(schedules.routeId, routeIds),
-            inArray(schedules.status, ["scheduled", "published"]),
+            eq(schedules.status, "published"),
           ),
         )
         .orderBy(asc(schedules.departureAt));

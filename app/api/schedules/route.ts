@@ -99,6 +99,9 @@ export async function POST(req: NextRequest) {
     }
 
     const durationMinutes = Math.max(0, Number(body.durationMinutes) || route.durationMinutes || 0);
+    if (body.status === "published") {
+      return NextResponse.json({ error: "Save the trip first, then publish it by paying the publishing fee." }, { status: 402 });
+    }
     const status = STATUSES.includes(body.status) ? body.status : "scheduled";
     const recurrence = RECURRENCES.includes(body.recurrence) ? body.recurrence : "once";
 
@@ -171,6 +174,9 @@ export async function PUT(req: NextRequest) {
     const durationMinutes =
       body.durationMinutes !== undefined ? Math.max(0, Number(body.durationMinutes) || 0) : existing.durationMinutes;
     const status = STATUSES.includes(body.status) ? body.status : existing.status;
+    if (status === "published" && existing.status !== "published") {
+      return NextResponse.json({ error: "Publish this trip by paying the publishing fee." }, { status: 402 });
+    }
 
     if (status !== "cancelled" && (await hasConflict(profile.id, busId, driverId, departAt, durationMinutes, id))) {
       return NextResponse.json({ error: "This bus or driver is already on another trip at that time" }, { status: 409 });

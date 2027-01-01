@@ -124,7 +124,7 @@ async function call<T>(path: string, init: RequestInit = {}, keyOverride?: strin
  */
 export function normalizeMsisdn(phone: unknown): string | null {
   const digits = String(phone ?? "").replace(/\D/g, "").replace(/^00/, "");
-  if (/^265[89]\d{8}$/.test(digits)) return `0${digits.slice(3)}`;
+  if (/^2650?[89]\d{8}$/.test(digits)) return `0${digits.slice(-9)}`;
   if (/^0[89]\d{8}$/.test(digits)) return digits;
   if (/^[89]\d{8}$/.test(digits)) return `0${digits}`;
   return null;

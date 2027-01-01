@@ -8,6 +8,7 @@ import { publishingFeeMwk, eventTierFor } from "@/lib/fees";
 import { readAnyIntent } from "@/lib/purchase";
 import { publicPosterUrl, validatePoster } from "@/lib/poster";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
+import { publishBlockers } from "@/lib/publish-readiness";
 import { PAYMENT_PROVIDER, settlePaychanguPayment } from "@/lib/paychangu";
 
 interface Params { params: Promise<{ id: string }> }
@@ -30,6 +31,13 @@ export async function POST(req: NextRequest, { params }: Params) {
         eq(teamMembers.businessProfileId, owned.event.businessProfileId), eq(teamMembers.userId, user.id), eq(teamMembers.role, "admin"),
       )).limit(1);
       if (!membership) return NextResponse.json({ error: "Only the business owner or an admin can republish this event." }, { status: 403 });
+    }
+
+    const [profile] = await db.select().from(businessProfiles).where(eq(businessProfiles.id, owned.event.businessProfileId)).limit(1);
+    const blockers = await publishBlockers(profile);
+    if (blockers.length) return NextResponse.json({ error: blockers.join(" "), issues: blockers }, { status: 403 });
+    if (owned.event.status === "published" && !owned.event.salesPaused && owned.event.startsAt > new Date()) {
+      return NextResponse.json({ error: "This event is already published. You do not need to pay again." }, { status: 409 });
     }
 
     const body = await req.json().catch(() => null);
@@ -55,10 +63,10 @@ export async function POST(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "This payment did not go through. Please start a new publishing-fee payment.", paymentStatus: payment.status }, { status: 402 });
     }
     const meta = (payment.metadata ?? {}) as Record<string, unknown>;
-    if (readAnyIntent(meta) || meta.paymentType !== "publishing-fee" || meta.reversed) return NextResponse.json({ error: "This payment cannot be used for publishing. Start a new publishing-fee payment." }, { status: 400 });
+    if (readAnyIntent(meta) || meta.paymentType !== "publishing-fee" || meta.service || meta.reversed) return NextResponse.json({ error: "This payment cannot be used for publishing. Start a new publishing-fee payment." }, { status: 400 });
     if (payment.currency !== "MWK" || payment.amount < publishingFeeMwk()) return NextResponse.json({ error: `The publishing fee is MWK ${publishingFeeMwk().toLocaleString("en-US")}. Start a new publishing-fee payment.` }, { status: 402 });
     const alreadyUsed = await db.select({ id: events.id }).from(events).where(eq(events.paymentId, paymentId)).limit(1);
-    if (alreadyUsed.length || meta.usedForEventId) return NextResponse.json({ error: "This publishing payment has already been used. Start a new publishing-fee payment to republish again." }, { status: 409 });
+    if (alreadyUsed.length || meta.usedForEventId || meta.usedFor) return NextResponse.json({ error: "This publishing payment has already been used. Start a new publishing-fee payment to republish again." }, { status: 409 });
 
     const startsAt = body.startsAt ? new Date(body.startsAt) : owned.event.startsAt;
     if (Number.isNaN(startsAt.getTime())) return NextResponse.json({ error: "Invalid event date" }, { status: 400 });
@@ -93,7 +101,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         UPDATE payments
            SET metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ usedForEventId: eventId, usedAt: new Date().toISOString() })}::jsonb,
                updated_at = now()
-         WHERE id = ${paymentId} AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedForEventId')
+         WHERE id = ${paymentId} AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedForEventId') AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedFor')
         RETURNING id`);
       if (!claimed.length) throw new Error("Publishing payment already used");
       if (tickets) {

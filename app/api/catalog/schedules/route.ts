@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { busRoutes, businessProfiles, schedules } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
         and(
           eq(schedules.routeId, routeId),
           eq(busRoutes.isPublished, true),
-          inArray(schedules.status, ["scheduled", "published"]),
+          eq(schedules.status, "published"),
           gt(schedules.departureAt, new Date()),
           gt(schedules.seatsTotal, 0),
         ),

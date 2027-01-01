@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { busRoutes, payments, schedules, tripOperations } from "@/drizzle/schema";
 import { publishingFeeMwk } from "@/lib/fees";
+import { publishBlockers } from "@/lib/publish-readiness";
 import { requireProfile, toSchedule } from "@/lib/transport-api";
 
 /**
@@ -26,6 +27,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .limit(1);
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+    const blockers = await publishBlockers(profile);
+    if (blockers.length) return NextResponse.json({ error: blockers.join(" "), issues: blockers }, { status: 403 });
+    if (row.schedule.status === "published" || row.schedule.status === "cancelled") {
+      return NextResponse.json({ error: `This trip is ${row.schedule.status}, so there is no fee to pay.` }, { status: 409 });
+    }
+    if (row.schedule.departureAt <= new Date()) {
+      return NextResponse.json({ error: "Change the departure to a future time before you publish." }, { status: 409 });
+    }
     if (!row.schedule.vehicleId) {
       return NextResponse.json({ error: "Assign a bus before you publish this trip" }, { status: 409 });
     }
@@ -63,13 +72,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (meta.reversed || meta.paymentType === "ticket-purchase" || meta.intent) {
       return NextResponse.json({ error: "This payment cannot be used to publish a trip" }, { status: 400 });
     }
-    if (meta.paymentType && meta.paymentType !== "publishing-fee" && meta.paymentType !== "platform-commission") {
+    if (meta.paymentType !== "publishing-fee" || meta.service) {
       return NextResponse.json({ error: "A publishing-fee payment is required" }, { status: 400 });
     }
     if (payment.currency !== "MWK" || payment.amount < publishingFeeMwk()) {
       return NextResponse.json({ error: `The publishing fee is MWK ${publishingFeeMwk()}` }, { status: 402 });
     }
-    if (meta.usedFor || meta.usedForScheduleId) {
+    if (meta.usedFor || meta.usedForScheduleId || meta.usedForEventId) {
       return NextResponse.json({ error: "This payment has already been used to publish" }, { status: 409 });
     }
 
@@ -78,7 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         UPDATE payments
            SET metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ usedAt: new Date().toISOString(), usedFor: "schedule-publish" })}::jsonb,
                updated_at = now()
-         WHERE id = ${paymentId} AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedFor')
+         WHERE id = ${paymentId} AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedFor') AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'usedForEventId')
         RETURNING id`);
       if (!claimed.length) throw new Error("Payment already used");
 

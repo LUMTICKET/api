@@ -5,7 +5,7 @@ import { businessProfiles, events, payments, ticketTypes } from "@/drizzle/schem
 import { getCurrentUser } from "@/lib/auth-kyb";
 import { createAuditLog } from "@/lib/audit";
 import { eventTierFor, publishingFeeMwk } from "@/lib/fees";
-import { resolveMerchantAccount } from "@/lib/merchant";
+import { publishBlockers } from "@/lib/publish-readiness";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
 import { readAnyIntent } from "@/lib/purchase";
 import { publicPosterUrl, validatePoster } from "@/lib/poster";
@@ -56,23 +56,16 @@ export async function POST(req: NextRequest) {
       .where(and(eq(businessProfiles.id, businessProfileId), eq(businessProfiles.userId, user.ownerId)))
       .limit(1);
     if (!profile) return NextResponse.json({ error: "Business profile not found or not owned by user" }, { status: 404 });
-    // Ticket money goes straight into the seller's own PayChangu merchant account, so the secret key
-    // must be saved in Settings before anything is published. Without it buyers cannot pay.
-    const merchant = await resolveMerchantAccount(profile.id);
-    if (merchant.mode !== "business" || !merchant.secretKey) {
-      return NextResponse.json(
-        {
-          error:
-            "Add your PayChangu secret key in Settings, then save it, before publishing. Ticket money goes straight into your own account, so buyers cannot pay until the key is set.",
-        },
-        { status: 400 },
-      );
+    const blockers = await publishBlockers(profile);
+    if (blockers.length) return NextResponse.json({ error: blockers.join(" "), issues: blockers }, { status: 403 });
+    if (body.status === "draft") {
+      return NextResponse.json({ error: "Drafts are free. Save them with /api/events/draft and pay when you publish." }, { status: 400 });
     }
 
     const [payment] = await db
       .select()
       .from(payments)
-      .where(and(eq(payments.id, paymentId), eq(payments.businessProfileId, businessProfileId), eq(payments.userId, user.id)))
+      .where(and(eq(payments.id, paymentId), eq(payments.businessProfileId, businessProfileId)))
       .limit(1);
     if (!payment) return NextResponse.json({ error: "Payment not found for this business" }, { status: 404 });
     if (payment.status !== "succeeded") return NextResponse.json({ error: "A successful payment is required" }, { status: 402 });
@@ -85,7 +78,7 @@ export async function POST(req: NextRequest) {
     ) {
       return NextResponse.json({ error: "This payment cannot be used to publish a listing" }, { status: 400 });
     }
-    if (paymentMeta.paymentType && paymentMeta.paymentType !== "publishing-fee") {
+    if (paymentMeta.paymentType !== "publishing-fee" || paymentMeta.service) {
       return NextResponse.json({ error: "A publishing-fee payment is required" }, { status: 400 });
     }
     if (payment.currency !== "MWK" || payment.amount < publishingFeeMwk()) {
@@ -136,7 +129,7 @@ export async function POST(req: NextRequest) {
           tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
           maxPerUser: Number.isInteger(Number(body.maxPerUser)) ? Number(body.maxPerUser) : 5,
           tier,
-          status: body.status === "draft" ? "draft" : "published",
+          status: "published",
         })
         .returning();
 
