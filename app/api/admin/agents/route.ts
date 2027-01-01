@@ -130,10 +130,13 @@ export async function POST(req: NextRequest) {
     }
 
     const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
-    if (rawPhone && !isValidPhone(rawPhone)) {
+    if (!rawPhone) {
+      return NextResponse.json({ error: "Enter the agent transaction number (mobile money number)" }, { status: 400 });
+    }
+    if (!isValidPhone(rawPhone)) {
       return NextResponse.json({ error: "Enter a valid phone number" }, { status: 400 });
     }
-    const phone = rawPhone ? normalizePhone(rawPhone) : null;
+    const phone = normalizePhone(rawPhone);
 
     const location = optionalText(body.location, 500);
     const city = optionalText(body.city, 100);
@@ -298,6 +301,7 @@ export async function PATCH(req: NextRequest) {
     if (!agent) return NextResponse.json({ error: "Agent not found" }, { status: 404 });
 
     const body = await req.json();
+    const resendPassword = body?.resendPassword === true;
     const patch: Partial<typeof agents.$inferInsert> = {};
     const loginPatch: Partial<typeof users.$inferInsert> = {};
 
@@ -370,20 +374,45 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    if (!Object.keys(patch).length) {
+    if (!Object.keys(patch).length && !resendPassword) {
       return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     }
-    patch.updatedAt = new Date();
+    if (Object.keys(patch).length) patch.updatedAt = new Date();
 
-    await db.transaction(async (tx) => {
-      await tx.update(agents).set(patch).where(eq(agents.id, id));
-      if (Object.keys(loginPatch).length) {
-        await tx
-          .update(users)
-          .set({ ...loginPatch, updatedAt: new Date() })
-          .where(eq(users.id, agent.userId));
+    if (Object.keys(patch).length || Object.keys(loginPatch).length) {
+      await db.transaction(async (tx) => {
+        if (Object.keys(patch).length) {
+          await tx.update(agents).set(patch).where(eq(agents.id, id));
+        }
+        if (Object.keys(loginPatch).length) {
+          await tx
+            .update(users)
+            .set({ ...loginPatch, updatedAt: new Date() })
+            .where(eq(users.id, agent.userId));
+        }
+      });
+    }
+
+    let emailSent = false;
+    let emailError: string | null = null;
+    if (resendPassword) {
+      const password = generateAgentPassword();
+      const passwordHash = await hashPassword(password);
+      await db.update(users).set({ password: passwordHash, updatedAt: new Date() }).where(eq(users.id, agent.userId));
+      try {
+        await sendAgentCredentialsEmail({
+          to: patch.email ?? agent.email,
+          name: patch.name ?? agent.name,
+          password,
+          channelName: "",
+          location: patch.location ?? agent.location ?? null,
+        });
+        emailSent = true;
+      } catch (mailErr) {
+        emailError = mailErr instanceof Error ? mailErr.message : "the email could not be sent.";
+        console.error("Agent resend password email error:", mailErr);
       }
-    });
+    }
 
     try {
       await createPlatformAudit(
@@ -395,9 +424,16 @@ export async function PATCH(req: NextRequest) {
       console.error("Agent audit error:", auditErr);
     }
 
+    const message = resendPassword
+      ? emailSent
+        ? `Password resent to ${patch.email ?? agent.email}.`
+        : `Password updated but the email failed: ${emailError}`
+      : `Agent ${patch.name ?? agent.name} updated.`;
+
     return NextResponse.json({
       ok: true,
-      message: `Agent ${patch.name ?? agent.name} updated.`,
+      message,
+      ...(resendPassword ? { emailSent, emailError } : {}),
     });
   } catch (err) {
     console.error("Admin update agent error:", err);
