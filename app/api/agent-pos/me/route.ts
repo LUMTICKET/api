@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
-import { getCurrentAgent } from "@/lib/agent-pos";
+import { getCurrentAgent, getAgentBalance } from "@/lib/agent-pos";
 
 /**
  * GET /api/agent-pos/me — the signed-in agent for the Agent POS app.
@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
     const result = await getCurrentAgent(req);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
     const { user, agent, channel } = result.actor;
+    const balance = await getAgentBalance(agent.id);
     return NextResponse.json({
       agent: {
         id: agent.id,
@@ -25,6 +26,9 @@ export async function GET(req: NextRequest) {
         channelName: channel?.name ?? "",
       },
       user: { id: user.id, name: user.name, email: user.email },
+      balance: balance.balance,
+      fundsTotal: balance.fundsTotal,
+      salesTotal: balance.salesTotal,
     });
   } catch (err) {
     console.error("Agent POS me error:", err);

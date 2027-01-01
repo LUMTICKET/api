@@ -41,6 +41,26 @@ export async function getCurrentAgent(req: NextRequest): Promise<AgentResult> {
   return { ok: true, actor: { user, agent, channel } };
 }
 
+export type AgentBalance = { fundsTotal: number; salesTotal: number; balance: number };
+
+/**
+ * Agent float: money the admin recorded for the agent's number (agent_funds) minus the value of
+ * the agent's succeeded sales. The same rule the admin "Agent sales" screen uses.
+ */
+export async function getAgentBalance(agentId: number): Promise<AgentBalance> {
+  const rows = await db.execute<{ funds_total: string; sales_total: string }>(sql`
+    SELECT
+      COALESCE((SELECT SUM(f."amount") FROM "agent_funds" f WHERE f."agent_id" = ${agentId}), 0)::text AS funds_total,
+      COALESCE((SELECT SUM(p."amount") FROM "payments" p
+        WHERE p."status" = 'succeeded'
+          AND p."metadata" -> 'agentPos' ->> 'agentId' = ${String(agentId)}), 0)::text AS sales_total
+  `);
+  const row = rows[0];
+  const fundsTotal = Number(row?.funds_total ?? 0);
+  const salesTotal = Number(row?.sales_total ?? 0);
+  return { fundsTotal, salesTotal, balance: fundsTotal - salesTotal };
+}
+
 /** Blocks sign-in for a suspended agent. Returns null when the login may go ahead. */
 export async function agentLoginBlock(userId: number, email: string): Promise<string | null> {
   const [agent] = await db

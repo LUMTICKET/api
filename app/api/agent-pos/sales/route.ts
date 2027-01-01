@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { events, payments, ticketTypes } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
-import { getCurrentAgent } from "@/lib/agent-pos";
+import { getCurrentAgent, getAgentBalance } from "@/lib/agent-pos";
 import { resolveMerchantAccount, SELLER_PAYMENT_NOT_SET } from "@/lib/merchant";
 import { normalizeMsisdn, PAYMENT_PROVIDER, PaychanguError, paychanguErrorDetail, startPaychanguPayment } from "@/lib/paychangu";
 import { getSeatState, parseSeatLabels } from "@/lib/bus-seats";
@@ -82,15 +82,18 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST /api/agent-pos/sales — an agent sells tickets to a customer at the counter.
+ * POST /api/agent-pos/sales — an agent sells tickets at the counter.
  * The payment flow is the same as the customer website: PayChangu sends a mobile-money
- * prompt (PIN) to the given number; the ticket is issued only after PayChangu confirms.
+ * prompt (PIN) to the payer's phone; the ticket is issued only after PayChangu confirms.
+ * The payer is the signed-in agent: the agent's own registered number is charged, so no
+ * phone number is typed at the counter. The money goes to the business owner's merchant account.
+ * The sale amount must fit the agent's balance (recorded funds minus sales).
  *
- * Body (bus):   { kind: "bus", scheduleId, seats: ["1","2"], passengerName, phone, method: tnm|airtel }
- * Body (event): { kind: "event", ticketTypeId, quantity, passengerName, phone, method: tnm|airtel }
+ * Body (bus):   { kind: "bus", scheduleId, seats: ["1","2"], passengerName, method?: tnm|airtel }
+ * Body (event): { kind: "event", ticketTypeId, quantity, passengerName, method?: tnm|airtel }
  * Body (parcel): { kind: "parcel", serviceId, senderName, senderPhone, recipientName, recipientPhone,
  *                 origin, destination, deliveryAddress, category, weightKg, declaredValue?, pickupType?,
- *                 pickupAddress?, distanceKm?, addHandling?, insured?, itemDescription?, ... , phone, method }
+ *                 pickupAddress?, distanceKm?, addHandling?, insured?, itemDescription?, method? }
  *   Same parcel flow as the customer website: the server checks capacity and quotes the price,
  *   charges PayChangu into the operator's merchant account, and creates the shipment after payment.
  *   The POS prints the parcel ticket (tracking reference + QR).
@@ -106,17 +109,33 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const kind = String(body?.kind ?? "").trim();
     const passengerName = String(body?.passengerName ?? body?.senderName ?? "").trim().slice(0, 200);
-    const method = body?.method ?? "tnm";
-    const phone = normalizeMsisdn(body?.phone);
+    // The payer is the signed-in agent: use the agent's registered number, never a typed one.
+    const phone = normalizeMsisdn(agent.phone);
+    const method = methods.includes(body?.method)
+      ? (body.method as "tnm" | "airtel")
+      : phone && /^0(98|99)/.test(phone)
+        ? "airtel"
+        : "tnm";
 
     if (kind !== "parcel" && !passengerName) {
       return NextResponse.json({ error: "Enter the passenger or customer name" }, { status: 400 });
     }
-    if (!methods.includes(method)) return NextResponse.json({ error: "method must be tnm or airtel" }, { status: 400 });
     if (!phone) {
-      return NextResponse.json({ error: "Enter a valid Malawian mobile money number, e.g. 0999 123 456" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Your agent account has no mobile money number. Ask Lumticket support to add your number." },
+        { status: 400 },
+      );
     }
 
+    // The sale must fit the agent's balance (recorded funds minus sales).
+    const fmtMwk = (n: number) => `MWK ${Math.round(n).toLocaleString("en-US")}`;
+    const balanceBlock = async (amount: number): Promise<string | null> => {
+      const b = await getAgentBalance(agent.id);
+      if (amount > b.balance) {
+        return `Not enough balance for this sale. Your balance is ${fmtMwk(b.balance)} and this sale is ${fmtMwk(amount)}. Ask admin to record funds for your number.`;
+      }
+      return null;
+    };
     const agentMeta = {
       agentPos: { agentId: agent.id, agentEmail: agent.email, channelId: channel?.id ?? agent.channelId ?? null, channelName: channel?.name ?? null },
       passengerName,
@@ -159,6 +178,8 @@ export async function POST(req: NextRequest) {
       const fare = row.route.fromPrice ?? 0;
       const amount = fare * seats.length;
       if (!Number.isInteger(amount) || amount <= 0) return NextResponse.json({ error: "This trip cannot be sold" }, { status: 400 });
+      const short = await balanceBlock(amount);
+      if (short) return NextResponse.json({ error: short }, { status: 400 });
 
       const routeTitle = `${row.route.origin} → ${row.route.destination}`;
       const intent: BusPurchaseIntent = {
@@ -202,7 +223,7 @@ export async function POST(req: NextRequest) {
           title: routeTitle,
           description: narrative,
           email: agent.email,
-          name: passengerName,
+          name: agent.name,
           baseMetadata: { intent, collection, ...agentMeta },
           audience: "buyer",
           secretKey: merchant.mode === "business" ? merchant.secretKey : null,
@@ -252,6 +273,8 @@ export async function POST(req: NextRequest) {
       }
       const amount = row.ticket.price * quantity;
       if (!Number.isInteger(amount) || amount <= 0) return NextResponse.json({ error: "This ticket cannot be sold" }, { status: 400 });
+      const short = await balanceBlock(amount);
+      if (short) return NextResponse.json({ error: short }, { status: 400 });
 
       const intent: PurchaseIntent = {
         kind: "ticket-purchase",
@@ -294,7 +317,7 @@ export async function POST(req: NextRequest) {
           title: row.event.title,
           description: narrative,
           email: agent.email,
-          name: passengerName,
+          name: agent.name,
           baseMetadata: { paymentType: "ticket-purchase", intent, collection, ...agentMeta },
           audience: "buyer",
           secretKey: merchant.mode === "business" ? merchant.secretKey : null,
@@ -344,6 +367,9 @@ export async function POST(req: NextRequest) {
         throw err;
       }
       const { shipment, quote } = prepared;
+
+      const short = await balanceBlock(quote.total);
+      if (short) return NextResponse.json({ error: short }, { status: 400 });
 
       const merchant = await resolveMerchantAccount(service.businessProfileId);
       if (merchant.mode !== "business" || !merchant.secretKey) {
@@ -401,7 +427,7 @@ export async function POST(req: NextRequest) {
           title: `${service.name} parcel`.slice(0, 60),
           description: narrative,
           email: agent.email,
-          name: shipment.senderName,
+          name: agent.name,
           baseMetadata: metadata,
           audience: "buyer",
           secretKey: merchant.secretKey,

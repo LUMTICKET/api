@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { busRoutes, businessProfiles, schedules, vehicles } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
@@ -7,7 +7,8 @@ import { publicScheduleImageUrl, publicVehiclePhotoUrl } from "@/lib/poster";
 
 /**
  * GET /api/catalog/routes — public bus route search.
- * Query: ?origin=Lilongwe&destination=Blantyre&q=blantyre
+ * Query: ?origin=Lilongwe&destination=Blantyre&q=blantyre&date=2026-05-01
+ * `date` (YYYY-MM-DD) keeps only routes with a departure on that day (Malawi time).
  * Returns published routes with the operator display name.
  */
 export async function GET(req: NextRequest) {
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest) {
     const origin = searchParams.get("origin")?.trim();
     const destination = searchParams.get("destination")?.trim();
     const q = searchParams.get("q")?.trim();
+    const date = searchParams.get("date")?.trim();
 
     const conditions = [eq(busRoutes.isPublished, true)];
     if (origin) conditions.push(ilike(busRoutes.origin, `%${origin}%`));
@@ -25,6 +27,11 @@ export async function GET(req: NextRequest) {
     if (q) {
       conditions.push(
         or(ilike(busRoutes.origin, `%${q}%`), ilike(busRoutes.destination, `%${q}%`))!
+      );
+    }
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM "schedules" s WHERE s."route_id" = ${busRoutes.id} AND s."status" IN ('scheduled', 'published') AND (s."departure_at" AT TIME ZONE 'Africa/Blantyre')::date = ${date}::date)`
       );
     }
 

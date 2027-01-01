@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, gt, ilike, or } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { businessProfiles, events, ticketTypes } from "@/drizzle/schema";
 import { ensureOperationalSchema } from "@/lib/ensure-schema";
@@ -8,7 +8,7 @@ import { isWithinSalesWindow } from "@/lib/event-tickets";
 
 /**
  * GET /api/catalog/events — public event listing across all operators.
- * Query: ?country=MW&q=food — only published, future, non-paused events; each
+ * Query: ?country=MW&q=food&city=Lilongwe&date=2026-05-01 — only published, future, non-paused events; each
  * row gains derived status (on-sale | selling-fast | sold-out) and fromPrice.
  * Ticket types outside their sales window are not sold, so they are hidden here.
  */
@@ -19,6 +19,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const country = searchParams.get("country")?.trim().toUpperCase();
     const q = searchParams.get("q")?.trim();
+    const city = searchParams.get("city")?.trim();
+    const date = searchParams.get("date")?.trim();
 
     const conditions = [
       eq(events.status, "published"),
@@ -34,6 +36,18 @@ export async function GET(req: NextRequest) {
           ilike(events.city, `%${q}%`)
         )!
       );
+    }
+    if (city) {
+      conditions.push(
+        or(
+          ilike(events.city, `%${city}%`),
+          ilike(events.venue, `%${city}%`),
+          ilike(events.location, `%${city}%`)
+        )!
+      );
+    }
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      conditions.push(sql`(${events.startsAt})::date = ${date}::date`);
     }
 
     const rows = await db
